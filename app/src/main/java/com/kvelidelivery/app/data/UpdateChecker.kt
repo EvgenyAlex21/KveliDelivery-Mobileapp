@@ -135,7 +135,6 @@ class UpdateChecker(private val context: Context) {
     ): DownloadResult = withContext(Dispatchers.IO) {
         try {
             val fileId = extractDriveFileId(apkUrl)
-            // Список URL, которые пробуем по очереди
             val candidates = mutableListOf<String>()
             if (fileId != null) {
                 // 1) Современный usercontent + confirm=t (обходит virus-scan для публичных файлов)
@@ -295,7 +294,6 @@ class UpdateChecker(private val context: Context) {
         onProgress(100)
 
         if (!outFile.exists() || outFile.length() < 50_000) {
-            // Возможно, скачали HTML-ошибку
             val head = outFile.takeIf { it.exists() }?.readText(Charsets.UTF_8)?.take(200) ?: ""
             if (head.contains("<html", ignoreCase = true) || head.contains("<!DOCTYPE", ignoreCase = true)) {
                 outFile.delete()
@@ -318,7 +316,6 @@ class UpdateChecker(private val context: Context) {
         Regex("""/file/d/([0-9A-Za-z_-]+)""").find(url)?.groupValues?.get(1)?.let { return it }
         Regex("""[?&]id=([0-9A-Za-z_-]+)""").find(url)?.groupValues?.get(1)?.let { return it }
         Regex("""/d/([0-9A-Za-z_-]+)""").find(url)?.groupValues?.get(1)?.let { return it }
-        // Если передали просто ID
         if (url.matches(Regex("""^[0-9A-Za-z_-]{20,}$"""))) return url
         return null
     }

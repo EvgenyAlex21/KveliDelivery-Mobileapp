@@ -158,7 +158,6 @@ class EmployeeStore(context: Context) {
 
         try {
             ZipOutputStream(FileOutputStream(outFile)).use { zos ->
-                // [Content_Types].xml
                 zos.putNextEntry(ZipEntry("[Content_Types].xml"))
                 zos.write(
                     """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -173,7 +172,6 @@ class EmployeeStore(context: Context) {
                 )
                 zos.closeEntry()
 
-                // _rels/.rels
                 zos.putNextEntry(ZipEntry("_rels/.rels"))
                 zos.write(
                     """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -183,7 +181,6 @@ class EmployeeStore(context: Context) {
                 )
                 zos.closeEntry()
 
-                // xl/_rels/workbook.xml.rels
                 zos.putNextEntry(ZipEntry("xl/_rels/workbook.xml.rels"))
                 zos.write(
                     """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -195,7 +192,6 @@ class EmployeeStore(context: Context) {
                 )
                 zos.closeEntry()
 
-                // xl/workbook.xml
                 zos.putNextEntry(ZipEntry("xl/workbook.xml"))
                 zos.write(
                     """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -208,7 +204,6 @@ class EmployeeStore(context: Context) {
                 )
                 zos.closeEntry()
 
-                // xl/styles.xml (заголовки: жирный шрифт + выравнивание по центру)
                 zos.putNextEntry(ZipEntry("xl/styles.xml"))
                 zos.write(
                     """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -228,7 +223,6 @@ class EmployeeStore(context: Context) {
                 )
                 zos.closeEntry()
 
-                // Shared strings
                 val strings = mutableListOf<String>()
                 fun si(s: String): Int {
                     val idx = strings.indexOf(s)
@@ -266,7 +260,6 @@ class EmployeeStore(context: Context) {
                 }
                 rowsData.forEach { row -> row.forEach { si(it) } }
 
-                // xl/sharedStrings.xml
                 zos.putNextEntry(ZipEntry("xl/sharedStrings.xml"))
                 val sbStr = StringBuilder()
                 sbStr.append("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>""")
@@ -279,7 +272,6 @@ class EmployeeStore(context: Context) {
                 zos.write(sbStr.toString().toByteArray(Charsets.UTF_8))
                 zos.closeEntry()
 
-                // xl/worksheets/sheet1.xml
                 zos.putNextEntry(ZipEntry("xl/worksheets/sheet1.xml"))
                 val sb = StringBuilder()
                 sb.append("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>""")

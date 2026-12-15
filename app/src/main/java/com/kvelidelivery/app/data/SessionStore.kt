@@ -80,7 +80,6 @@ class SessionStore(context: Context) {
                 )
             }
         } catch (_: Exception) {
-            // ignore corrupt data
         }
         val slotMode = when {
             prefs.contains(KEY_SLOT_MODE) -> {

@@ -9,7 +9,6 @@ object ListProcessor {
 
     private val ADDRESS_INDEX: Map<String, String> by lazy { buildAddressIndex() }
 
-    /** Опциональная база сотрудников для уточнения районов */
     @Volatile
     var employeeStore: EmployeeStore? = null
 
@@ -18,6 +17,7 @@ object ListProcessor {
         var t = text.lowercase().trim()
         t = t.replace(Regex("[()\\[\\]{}]"), " ")
         t = t.replace(Regex("[-–—]"), " ")
+        t = t.replace(Regex("^[\\s:;,.]+|[\\s:;,.]+$"), " ")
         t = t.replace(Regex("\\s+"), " ")
         t = t.replace('ё', 'е')
         return t.trim()
@@ -56,7 +56,6 @@ object ListProcessor {
         }
     }
 
-    /** Совместимость: extended=true → UNTIL_01, false → AUTO */
     fun getTimeSlots(extended: Boolean): List<String> =
         getTimeSlots(if (extended) SlotMode.UNTIL_01 else SlotMode.AUTO)
 
@@ -68,14 +67,13 @@ object ListProcessor {
     fun getDeliveryDefaultTime(): String = "22:00"
 
     fun hourToSlot(h: Int): String? = when (h) {
-        22 -> "22:00"
+        22, 10 -> "22:00"
         0, 24 -> "00:00"
         1 -> "01:00"
         23 -> "23:00"
         else -> null
     }
 
-    /** Слоты для активной поездки: настройки + уже встречающиеся у людей (не сжимаются после полуночи). */
     fun getEffectiveTimeSlots(mode: SlotMode, peopleSlots: Collection<String> = emptyList()): List<String> {
         val base = getTimeSlots(mode)
         val extra = peopleSlots.filter { it in SLOT_ORDER }
@@ -134,7 +132,22 @@ object ListProcessor {
         val norm = normalize(addressStr)
 
         if ("кугеси" in norm) return "КУГЕСИ"
-        if ("кугеси" in norm) return "КУГЕСИ"
+        if ("институт образования" in norm || "стажерка" in norm || "стажёрка" in norm) return "СЗР"
+        if ("стартовая" in norm) return "НОВЫЙ"
+        if (("зелен" in norm || "зелён" in norm) && ("бульвар" in norm || Regex("\\bб\\s*зелен").containsMatchIn(norm))) return "НЧК"
+        if ("ленинского комсомола" in norm || "кома" in norm) return "НЮР"
+        if ("9 пят" in norm || "9 пятилет" in norm) return "НЮР"
+        if ("обиковская" in norm) return "НЮР"
+        if ("асламаса" in norm || "бажова" in norm || "солнечный" in norm || "трактор" in norm) return "НЮР"
+        if ("николаева" in norm || "колян" in norm || "воробьев" in norm || "воробьева" in norm || "купца ефремова" in norm || "бульвар юности" in norm) {
+            if ("бульвар юности" in norm) return "СЗР"
+            return "ЦЕНТР"
+        }
+        if ("волжский" in norm) return "СЗР"
+        if ("таможня" in norm) return "НЮР"
+        if (Regex("\\b1935\\b").containsMatchIn(norm)) return "ЦЕНТР"
+        if ("горького" in norm && "максима" in norm) return "НЮР"
+        if ("бх" in norm || "б х" in norm) return "БОГДАНКА"
         if ("айги" in norm || "геннади" in norm) return "БОГДАНКА"        
         if (listOf("богдан", "б.х", "бх", "кошкино").any { it in norm }) return "БОГДАНКА"
         if ("лебедева" in norm) return "СЗР"
@@ -280,7 +293,13 @@ object ListProcessor {
 
     private fun parsePersonLine(line: String): Pair<String?, String?> {
         var trimmed = line.trim()
+        trimmed = trimmed.replace(Regex("^[\\s:;,.]+"), "").trim()
+        trimmed = trimmed.replace(Regex("\\s*[-–—:]\\s*"), " - ").replace(Regex("\\s+"), " ").trim()
         if (trimmed.isEmpty()) return null to null
+        val compactInitial = Regex("""^([А-Яа-яЁёA-Za-z]{2,12}\.[А-Яа-яЁёA-Za-z]{2,12}\.?)\s*(.+)$""").find(trimmed)
+        if (compactInitial != null && compactInitial.groupValues[2].any { it.isDigit() }) {
+            return compactInitial.groupValues[1].trimEnd('.') to compactInitial.groupValues[2].trim()
+        }
         val dotName = Regex("""^([А-Яа-яЁёA-Za-z]{2,12})\.(\S.+)$""").find(trimmed)
         if (dotName != null) {
             val n = dotName.groupValues[1]
@@ -296,6 +315,26 @@ object ListProcessor {
             if (parts.size == 2 && parts[0].isNotBlank() && parts[1].isNotBlank()) {
                 var name = parts[0].trim()
                 var addr = parts[1].trim()
+                name = name.replace(Regex("(?i)\\s+до\\s*\\d{1,2}\\s*$"), "").trim()
+                val left = normalize(name)
+                when {
+                    left.endsWith("солнечный") -> {
+                        name = name.substringBeforeLast(" ").trim()
+                        addr = "Солнечный $addr"
+                    }
+                    left.endsWith("б х") || left.endsWith("бх") -> {
+                        name = name.substringBeforeLast(" ").substringBeforeLast(" ").trim()
+                        addr = "БХ $addr"
+                    }
+                    left.endsWith("лен") && normalize(addr).startsWith("кома") -> {
+                        name = name.substringBeforeLast(" ").trim()
+                        addr = "Ленинского комсомола " + addr.replace(Regex("(?i)^кома\\s*"), "")
+                    }
+                    left.endsWith("максима") && normalize(addr).startsWith("горького") -> {
+                        name = name.substringBeforeLast(" ").trim()
+                        addr = "Максима $addr"
+                    }
+                }
                 addr = addr.replace(Regex("""\s*\(до\s*\d+\)\s*$""", RegexOption.IGNORE_CASE), "").trim()
                 val nameIsLatin = name.matches(Regex("""^[A-Za-z0-9_.]+$"""))
                 val wordsA = addr.split(" ")
@@ -325,6 +364,7 @@ object ListProcessor {
         for ((i, w) in words.withIndex()) {
             val wLow = w.lowercase().replace('ё', 'е')
             val isStreet = wLow in AddressData.STREET_HINTS ||
+                    wLow in listOf("тракор", "трактор", "трктор", "тракт") ||
                     AddressData.STREET_HINTS.any { (it == wLow) || (it.length > 3 && it in wLow) }
             if (w.any { it.isDigit() } || isStreet) {
                 addrStart = i
@@ -334,8 +374,10 @@ object ListProcessor {
 
         return when {
             addrStart != null && addrStart > 0 -> {
-                val name = words.take(addrStart).joinToString(" ")
+                var name = words.take(addrStart).joinToString(" ")
                 var addr = words.drop(addrStart).joinToString(" ")
+                if (normalize(addr).startsWith("кома") && normalize(name).endsWith(" лен")) name = name.dropLast(4).trim()
+                if (normalize(addr).startsWith("зел") && normalize(name).endsWith(" б")) name = name.dropLast(2).trim()
                 addr = addr.replace(Regex("\\s*\\(до\\s*\\d+\\)\\s*$", RegexOption.IGNORE_CASE), "").trim()
                 name.trim() to addr.trim()
             }
@@ -345,12 +387,23 @@ object ListProcessor {
         }
     }
 
+    private fun canonicalAddressKey(value: String?): String {
+        var key = normalize(value)
+        key = key.replace(Regex("(?i)(^|\\s)(трактор|тракор|трктор|тракт)(?=\\s|$)"), "$1тракторостроителей")
+        key = key.replace(Regex("(?i)(^|\\s)тракоростроителей(?=\\s|$)"), "$1тракторостроителей")
+        key = key.replace(Regex("\\s+"), " ").trim()
+        return key
+    }
+
     fun parseInput(text: String, slotMode: SlotMode = SlotMode.AUTO): List<Person> {
         var cleaned = text.replace(Regex("\\[\\d{2}\\.\\d{2}\\.\\d{4}\\s+\\d{1,2}:\\d{2}\\]\\s*"), "")
         val lines = cleaned.trim().lines()
         val people = mutableListOf<Person>()
+        val pendingOwnAddressKeys = mutableSetOf<String>()
         var currentRole: String? = null
         var currentTime: String? = null
+        var lastAddedPersonIndex: Int? = null
+        var awaitingReplacementAddress = false
         val mainTime = getDefaultMainTime(slotMode)
 
         val sectionKeywords = mapOf(
@@ -394,6 +447,30 @@ object ListProcessor {
             var line = rawLine.trim()
             if (line.isEmpty()) continue
 
+            if (normalize(line) == "замена" && lastAddedPersonIndex != null) {
+                awaitingReplacementAddress = true
+                continue
+            }
+            val replacement = Regex("(?i)^(?:замена\\s+на|замена|меняется\\s+на|поменялся\\s+на|поменялась\\s+на|заменили\\s+на|заменили|поменяли\\s+на|перевели\\s+на|перенос\\s+на|перенесли\\s+на|перекинули\\s+на|теперь\\s+на|будет\\s+на)\\s*[:\\-]?\\s*(.+)$").find(line)
+            if ((replacement != null || awaitingReplacementAddress) && lastAddedPersonIndex != null) {
+                val idx = lastAddedPersonIndex!!
+                val newAddress = (replacement?.groupValues?.get(1) ?: line).trim().replace(Regex("(?i)\\s*\\(\\d+\\)\\s*$"), "")
+                awaitingReplacementAddress = false
+                if (idx in people.indices && newAddress.isNotBlank()) {
+                    people[idx].address = newAddress
+                    val canonicalReplacement = if (normalize(newAddress) == "1935") "Бар 1935" else newAddress
+                    people[idx].address = canonicalReplacement
+                    people[idx].district = findDistrict(canonicalReplacement)
+                        ?: employeeStore?.findDistrictByKnown(people[idx].name, canonicalReplacement)
+                    people[idx].raw = people[idx].raw + " [замена: $newAddress]"
+                }
+                continue
+            }
+            val inlineReplacement = Regex("(?i)^(.+?)\\s+(?:меняется\\s+на|заменяется\\s+на|замена\\s+на|заменили\\s+на|поменяли\\s+на|перевели\\s+на|перенесли\\s+на|перекинули\\s+на|переезжает\\s+на|теперь\\s+на|будет\\s+на)\\s+(.+)$").find(line)
+            if (inlineReplacement != null) {
+                line = inlineReplacement.groupValues[1].trim() + " - " + inlineReplacement.groupValues[2].trim()
+            }
+
             val normLine = normalize(line)
 
             if (normLine.matches(Regex("^(до\\s*)?\\d{1,2}(:\\d{2})?\\s*:?\\s*$"))) {
@@ -409,7 +486,8 @@ object ListProcessor {
             var roleFound: String? = null
             for ((key, role) in sectionKeywords) {
                 val keyPos = normLine.indexOf(key)
-                if (keyPos >= 0 && (normLine.length < 120 || keyPos < 30)) {
+                val isHeading = keyPos in 0..8 && (normLine.length < 45 || normLine.substring(0, keyPos).trim().isEmpty())
+                if (keyPos >= 0 && isHeading) {
                     roleFound = role
                     break
                 }
@@ -447,7 +525,13 @@ object ListProcessor {
                 } else continue
             }
 
-            if (line.endsWith(":") && line.length < 40) continue
+            if (line.endsWith(":") && line.length < 40 &&
+                !normalize(line).matches(Regex("^до\\s*\\d{1,2}(:\\d{2})?$"))
+            ) {
+                currentRole = null
+                awaitingReplacementAddress = false
+                continue
+            }
             if (line.matches(Regex("^(\\d+\\s*(т|эт|этаж|терраса)|ранер|ранеры|клининг|развоз|кухня|хостес|хостушки|хосты|хост|милашки|бар|караоке|доставка|офики|вип)\\s*:?\\s*$", RegexOption.IGNORE_CASE)) ||
                 normalize(line).let { n ->
                     n in listOf("хост", "хосты", "хостес", "хостушки", "милашки") ||
@@ -492,7 +576,10 @@ object ListProcessor {
             if (normalize(line).matches(Regex("^(до\\s*)?\\d{1,2}(:\\d{2})?\\s*$"))) continue
             if (line.length < 4) continue
 
-            line = line.replace(Regex("^до\\s*\\d{1,2}\\s*", RegexOption.IGNORE_CASE), "").trim()
+            val leadingInlineTime = extractInlineTime(line)
+            if (leadingInlineTime != null) currentTime = leadingInlineTime
+            line = line.replace(Regex("^до\\s*\\d{1,2}\\s*:?\\s*", RegexOption.IGNORE_CASE), "").trim()
+            line = line.replace(Regex("^[:;,.]+\\s*"), "").trim()
             if (line.isEmpty()) continue
 
             val timeMarks = Regex("(?i)до\\s*\\d{1,2}").findAll(line).count()
@@ -520,12 +607,42 @@ object ListProcessor {
                     }
                     if (parts.isEmpty()) subLines.add(chunk) else subLines.addAll(parts)
                 } else {
-                    subLines.add(chunk)
+                    val conjunctionParts = chunk.split(Regex("\\s+и\\s+", RegexOption.IGNORE_CASE))
+                        .map { it.trim() }
+                        .filter { it.isNotEmpty() }
+                    val hasOwnMarker = listOf("своим", "своими", "самостоятельно", "не едет", "не везти", "не забирать", "не нужен водитель")
+                        .any { it in normalize(chunk) }
+                    if (conjunctionParts.size >= 2 && conjunctionParts.all { part -> part.any(Char::isDigit) }) {
+                        subLines.addAll(conjunctionParts.map { part ->
+                            if (hasOwnMarker && listOf("своим", "своими", "самостоятельно", "не едет", "не везти", "не забирать", "не нужен водитель")
+                                    .none { it in normalize(part) }) "$part своим" else part
+                        })
+                    } else {
+                        subLines.add(chunk)
+                    }
                 }
                 for (pp0 in subLines) {
                     val pp = pp0.trim()
                     if (pp.isEmpty() || normalize(pp).matches(Regex("^(до\\s*\\d+|22|00|01|23)$"))) continue
-                    val (n, a) = parsePersonLine(pp)
+                    var (n, a) = parsePersonLine(pp)
+                    if (a != null && n != null) {
+                        val nNorm = normalize(n)
+                        val aNorm = normalize(a)
+                        when {
+                            nNorm.endsWith(" солнечный") && aNorm.matches(Regex("\\d+[а-яa-z]?")) -> {
+                                n = n.substringBeforeLast(" ").trim(); a = "Солнечный $a"
+                            }
+                            nNorm.endsWith(" максима") && aNorm.startsWith("горького") -> {
+                                n = n.substringBeforeLast(" ").trim(); a = "Максима $a"
+                            }
+                            nNorm.endsWith(" лен") && aNorm.startsWith("кома") -> {
+                                n = n.substringBeforeLast(" ").trim(); a = "Ленинского комсомола " + a.replace(Regex("(?i)^кома\\s*"), "")
+                            }
+                            nNorm.endsWith(" б х") && aNorm.matches(Regex("\\d+[а-яa-z]?")) -> {
+                                n = n.substringBeforeLast(" ").trim().substringBeforeLast(" ").trim(); a = "БХ $a"
+                            }
+                        }
+                    }
                     if (a != null && a.length > 1) {
                         candidates.add(Triple(n, a, pp))
                         if (chunkTime != null) chunkTimes[pp] = chunkTime
@@ -544,7 +661,8 @@ object ListProcessor {
 
                 val hasDigit = address.any { it.isDigit() }
                 val hasStreet = AddressData.STREET_HINTS.any { it in addrNorm } || AddressData.SYNONYMS.keys.any { it in addrNorm }
-                if (!hasDigit && !hasStreet && addrNorm !in ADDRESS_INDEX && addrNorm.length < 8) continue
+                val markedOwnRide = listOf("своим", "своими", "самостоятельно", "не едет", "не везти", "не забирать", "не нужен водитель").any { it in normalize(rawP) }
+                if (!hasDigit && !hasStreet && addrNorm !in ADDRESS_INDEX && addrNorm.length < 8 && !markedOwnRide) continue
 
                 val inlineT = chunkTimes[rawP] ?: extractInlineTime(rawP) ?: extractInlineTime(address)
                 var addressForParse = address
@@ -581,6 +699,32 @@ object ListProcessor {
                 addressClean = addressClean.replace(Regex("(?i)(\\d+)\\s*к\\s*(\\d+)"), "$1к$2")
                 addressClean = addressClean.replace(Regex("(?i)(\\d+)\\s*,?\\s*корпус\\s*(\\d+)"), "$1к$2")
                 addressClean = addressClean.replace(Regex("(?i)\\bкорпус\\s*(\\d+)"), "к$1")
+                addressClean = addressClean.replace(Regex("(?i)\\bстаж[её]рка\\b|\\bинститут образования\\b"), "институт образования")
+                addressClean = addressClean.replace(Regex("(?i)\\bстартовая\\s*(3\\s*(?:к\\s*1|/\\s*1))\\b"), "стартовая 3к1")
+                addressClean = addressClean.replace(Regex("(?i)\\bб\\s*зел[её]ный\\s*1\\s*а\\b"), "бульвар зеленый 1а")
+                addressClean = addressClean.replace(Regex("(?i)\\bлен\\s*кома\\s*44\\b|\\bкома\\s*44\\b"), "ленинского комсомола 44")
+                addressClean = addressClean.replace(Regex("(?i)\\b9\\s*пят\\.?\\s*15\\b"), "9 пятилетки 15")
+                addressClean = addressClean.replace(Regex("(?i)\\bобиковская\\s*40\\s*б\\b"), "обиковская 40б")
+                addressClean = addressClean.replace(Regex("(?i)\\bасламаса\\s*11\\b"), "асламаса 11")
+                addressClean = addressClean.replace(Regex("(?i)\\bсолнечный\\s*бульвар?\\s*18\\b"), "солнечный 18")
+                addressClean = addressClean.replace(Regex("(?i)\\bбажова\\s*5\\s*а\\b"), "бажова 5а")
+                addressClean = addressClean.replace(Regex("(?i)\\bниколаева\\s*16\\b"), "николаева 16")
+                addressClean = addressClean.replace(Regex("(?i)\\bвороб[её]вых?\\s*20\\b"), "воробьевых 20")
+                addressClean = addressClean.replace(Regex("(?i)\\bкупца\\s*ефремова\\s*3\\b"), "бульвар купца ефремова 3")
+                addressClean = addressClean.replace(Regex("(?i)\\bбульвар\\s*юности\\b"), "бульвар юности")
+                addressClean = addressClean.replace(Regex("(?i)\\bмаксима\\s+горького\\s*31\\b"), "максима горького 31")
+                addressClean = addressClean.replace(Regex("(?i)\\bб\\s*х\\s*111\\b"), "богдана хмельницкого 111")
+                addressClean = addressClean.replace(Regex("(?i)\\bволжский\\b"), "волжский")
+                addressClean = addressClean.replace(Regex("(?i)\\bтаможня\\b"), "таможня")
+                addressClean = addressClean.replace(Regex("(?i)\\bколян\\s*16\\b"), "николаева 16")
+                addressClean = addressClean.replace(Regex("(?i)\\bлунис\\s*б\\s*х\\s*111\\b"), "бх 111")
+                addressClean = addressClean.replace(Regex("(?i)\\bмаксим\\s+горького\\s*31\\b"), "максима горького 31")
+                addressClean = addressClean.replace(Regex("(?i)\\bбульвар\\s+купца\\s+ефремова\\s+3\\b"), "бульвар купца ефремова 3")
+                addressClean = addressClean.replace(Regex("(?i)\\bпятилетки\\s*15\\b"), "9 пятилетки 15")
+                addressClean = addressClean.replace(Regex("(?i)\\bпирогова\\s*20\\b"), "пирогова 20")
+                if (normalize(addressClean) == "1935") addressClean = "Бар 1935"
+                addressClean = addressClean.replace(Regex("(?i)\\bэнгельса\\s*18\\s*\\((\\d+)\\)"), "энгельса 18")
+                addressClean = addressClean.replace(Regex("(?i)\\s*\\(\\d+\\)\\s*$"), "")
                 addressClean = addressClean.replace(Regex("(?i)\\bпиорер\\b"), "пионерская")
                 addressClean = addressClean.replace(Regex("(?i)\\bпионер\\b(?!ская)"), "пионерская")
                 addressClean = addressClean.replace(Regex("(?i)\\bкрутова\\b"), "жени крутовой")
@@ -600,6 +744,13 @@ object ListProcessor {
                 addressClean = addressClean.replace(Regex("(?i)(\\d+)\\s*а\\b"), "$1а")
                 addressClean = addressClean.replace(Regex("(?i)\\b(\\d+)\\s*/\\s*(\\d+)\\b"), "$1к$2")
                 addressClean = addressClean.replace(Regex("([А-Яа-яЁёA-Za-z])(\\d)"), "$1 $2")
+                addressClean = addressClean.replace(Regex("(?i)(\\d+)\\s*к\\s*(\\d+)"), "$1к$2")
+                when {
+                    normalize(addressClean).startsWith("б зеленый") -> addressClean = "бульвар зеленый 1а"
+                    normalize(addressClean).startsWith("колян 16") -> addressClean = "николаева 16"
+                    normalize(addressClean).startsWith("лунис б х") -> addressClean = "бх 111"
+                    normalize(addressClean) == "1935" -> addressClean = "Бар 1935"
+                }
                 addressClean = addressClean.replace(Regex("[\\p{So}\\p{Cn}\\p{Cs}\\p{Sk}]+"), "") 
                 addressClean = addressClean.replace(Regex("чебоксары[,\\s]*", RegexOption.IGNORE_CASE), "").trim()
                 addressClean = addressClean.replace(Regex("\\s*\\([^)]*(?:чел|своим|факт|скорее)[^)]*\\)?\\s*", RegexOption.IGNORE_CASE), " ").trim()
@@ -621,7 +772,14 @@ object ListProcessor {
                         ""
                     ).trim()
                 }
-                addressClean = addressClean.replace(Regex("\\s+"), " ").trim(' ', '.')
+                val isOwnRide = listOf("своим", "своими", "самостоятельно", "не едет", "не везти", "не забирать", "не нужен водитель").any {
+                    it in normalize(rawP) || it in normalize(addressClean)
+                }
+                for (ownMarker in listOf("своими", "своим", "самостоятельно", "не едет", "не везти", "не забирать", "не нужен водитель")) {
+                    addressClean = addressClean.replace(ownMarker, "", ignoreCase = true)
+                }
+                addressClean = addressClean.replace(Regex("\\s+"), " ").trim(' ', '.', '-', ':')
+                if (addressClean.isBlank() && isOwnRide) addressClean = "Своим"
 
                 var district = pureDistrict ?: findDistrict(addressClean)
                 if (district == null && listOf("богдан", "б.х", "бх").any { it in normalize(addressClean) }) {
@@ -661,7 +819,21 @@ object ListProcessor {
                         ?: employeeStore?.findDistrictByKnown(name, address)
                 }
 
-                var nPeople = 1
+                if (isOwnRide) {
+                    val ownAddress = if (!name.isNullOrBlank() &&
+                        normalize(addressClean).matches(Regex("\\d+[а-яa-z]?"))) {
+                        "$name $addressClean"
+                    } else addressClean
+                    val ownKey = canonicalAddressKey(ownAddress)
+                    if (ownKey.isNotBlank() && ownKey != "своим") {
+                        pendingOwnAddressKeys.add(ownKey)
+                        people.filter { canonicalAddressKey(it.address) == ownKey }
+                            .forEach { it.isDelivered = true }
+                    }
+                    continue
+                }
+
+                var nPeople = Regex("\\((\\d+)\\)\\s*$").find(rawP)?.groupValues?.get(1)?.toIntOrNull()?.coerceAtLeast(1) ?: 1
                 val mN = Regex("(\\d+)\\s*чел\\.?", RegexOption.IGNORE_CASE).find(normalize(rawP))
                     ?: Regex("(\\d+)\\s*чел\\.?", RegexOption.IGNORE_CASE).find(normalize(address))
                 if (mN != null) {
@@ -697,14 +869,20 @@ object ListProcessor {
                             role = currentRole,
                             timeGroup = timeGroup,
                             raw = if (i == 0) rawP else "$rawP #${i + 1}",
+                            isDelivered = isOwnRide,
                             orderIndex = people.size
                         )
                     )
+                    lastAddedPersonIndex = people.lastIndex
                 }
             }
             if (timedChunks.any { it.second != null }) {
                 currentTime = null
             }
+        }
+        if (pendingOwnAddressKeys.isNotEmpty()) {
+            people.filter { canonicalAddressKey(it.address) in pendingOwnAddressKeys }
+                .forEach { it.isDelivered = true }
         }
         return people
     }
@@ -827,7 +1005,6 @@ object ListProcessor {
                 totalCount = undef.size
             )
             if (result.isNotEmpty()) {
-                // We handle undefined in UI separately
             }
         }
 
