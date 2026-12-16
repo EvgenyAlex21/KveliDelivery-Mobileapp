@@ -82,31 +82,34 @@ fun ResultScreen(
         }
         totals
     }
+    val selectedDriverPeople = remember(structured, selectedDriver) {
+        structured.flatMap { slot ->
+            slot.drivers
+                .filter { it.driver == selectedDriver }
+                .flatMap { section -> section.districts.flatMap { it.people } }
+        }
+    }
+    val selectedDriverTotal = selectedDriverPeople.size
+    val totalPeopleCount = remember(structured, undefinedPeople) {
+        structured.flatMap { slot ->
+            slot.drivers.flatMap { section -> section.districts.flatMap { it.people } }
+        }.size + undefinedPeople.size
+    }
+    val selectedDriverDelivered = selectedDriverPeople.count { it.isDelivered }
+    val selectedDriverRemaining = selectedDriverTotal - selectedDriverDelivered
+    val completion = if (selectedDriverTotal == 0) 0f else selectedDriverDelivered.toFloat() / selectedDriverTotal
+
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text(
-                            "Список развоза",
-                            style = MaterialTheme.typography.titleMedium,
-                            textAlign = TextAlign.Center
-                        )
-                        Text(
-                            todayDate,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center
-                        )
+                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        Text("Развоз", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                        Text(todayDate, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface
-                )
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background)
             )
         },
         floatingActionButton = {
@@ -130,7 +133,7 @@ fun ResultScreen(
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 12.dp)
                         .height(52.dp),
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(18.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = AccentGreen)
                 ) {
                     Icon(Icons.Rounded.Flag, contentDescription = null)
@@ -149,40 +152,95 @@ fun ResultScreen(
                 .fillMaxSize()
                 .padding(padding)
                 .background(MaterialTheme.colorScheme.background),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             item {
                 Surface(
                     color = MaterialTheme.colorScheme.primaryContainer,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(24.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
+                        Modifier.fillMaxWidth().padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        Text(
-                            "Ты: ${selectedDriver.title}",
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            textAlign = TextAlign.Center
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    "ТВОЙ РАЗВОЗ",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.72f),
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 1.3.sp
+                                )
+                                Text(
+                                    selectedDriver.title,
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    "Время развоза · ${timeSlots.joinToString(" / ")}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f)
+                                )
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.DirectionsCar,
+                                    null,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.padding(15.dp).size(30.dp)
+                                )
+                            }
+                        }
+                        LinearProgressIndicator(
+                            progress = completion,
+                            modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape),
+                            color = MaterialTheme.colorScheme.secondary,
+                            trackColor = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.12f)
                         )
-                        Text(
-                            "Слоты: ${timeSlots.joinToString(", ")}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
-                            textAlign = TextAlign.Center
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            "Зажми человека: порядок в районе и редактирование",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f),
-                            textAlign = TextAlign.Center
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Text("$totalPeopleCount", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer, textAlign = TextAlign.Center)
+                                Text("Всего", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.72f), textAlign = TextAlign.Center, maxLines = 2)
+                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Text("$selectedDriverTotal", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer, textAlign = TextAlign.Center)
+                                Text("Адресов", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.72f), textAlign = TextAlign.Center, maxLines = 2)
+                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Text("$selectedDriverRemaining", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer, textAlign = TextAlign.Center)
+                                Text("Осталось", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.72f), textAlign = TextAlign.Center, maxLines = 2)
+                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Text("$selectedDriverDelivered", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.secondary, textAlign = TextAlign.Center)
+                                Text("Развезено", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.72f), textAlign = TextAlign.Center, maxLines = 2)
+                            }
+                        }
                     }
                 }
             }
@@ -241,10 +299,10 @@ fun ResultScreen(
                 if (section != null) {
                     item {
                         Text(
-                            "--- СПИСОК ДО ${slotGroup.time} ---",
-                            style = MaterialTheme.typography.titleMedium,
+                            "--- ДО ${slotGroup.time} ---",
+                            style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
-                            color = PrimaryBlue,
+                            color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(top = 8.dp, bottom = 4.dp),
@@ -379,15 +437,12 @@ private fun DriverSectionContent(
             .clip(RoundedCornerShape(16.dp)),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(
-            containerColor = if (isSelected)
-                PrimaryBlue.copy(alpha = 0.06f)
-            else
-                MaterialTheme.colorScheme.surface
+            containerColor = MaterialTheme.colorScheme.surface
         ),
-        border = androidx.compose.foundation.BorderStroke(1.5.dp, borderColor),
-        elevation = CardDefaults.cardElevation(if (isSelected) 4.dp else 1.dp)
+        border = androidx.compose.foundation.BorderStroke(if (isSelected) 1.5.dp else 1.dp, borderColor),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
-        Column(modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 12.dp, bottom = 12.dp)) {
+        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -406,7 +461,7 @@ private fun DriverSectionContent(
                 ) {
                     Text(
                         "${section.totalCount}",
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp),
                         fontWeight = FontWeight.Bold,
                         color = PrimaryBlue
                     )
@@ -419,7 +474,7 @@ private fun DriverSectionContent(
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                 )
                 distGroup.people.forEach { person ->
                     PersonRow(
@@ -474,7 +529,7 @@ private fun PersonRow(
                         onLongPress = { onLongPress() }
                     )
                 }
-                .padding(vertical = 4.dp, horizontal = 4.dp),
+                .padding(vertical = 6.dp, horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Checkbox(
@@ -866,7 +921,9 @@ private fun EditPersonDialog(
                             label = {
                                 Text(
                                     slot,
-                                    fontSize = 12.sp,
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    softWrap = false,
                                     modifier = Modifier.fillMaxWidth(),
                                     textAlign = TextAlign.Center
                                 )
@@ -1013,7 +1070,9 @@ private fun AddPersonDialog(
                             label = {
                                 Text(
                                     slot,
-                                    fontSize = 12.sp,
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    softWrap = false,
                                     modifier = Modifier.fillMaxWidth(),
                                     textAlign = TextAlign.Center
                                 )

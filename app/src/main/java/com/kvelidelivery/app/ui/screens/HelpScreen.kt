@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -27,167 +28,78 @@ import com.kvelidelivery.app.ui.theme.PrimaryBlue
 
 @Composable
 fun HelpScreen(onSkip: () -> Unit) {
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .clickable { onSkip() }
-    ) {
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).clickable { onSkip() }) {
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(24.dp),
+            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 22.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Spacer(Modifier.height(48.dp))
-
-            Image(
-                painter = painterResource(R.drawable.logo_kveli),
-                contentDescription = "Квели",
-                modifier = Modifier
-                    .height(100.dp)
-                    .padding(bottom = 8.dp),
-                contentScale = ContentScale.Fit
-            )
-
-            Spacer(Modifier.height(8.dp))
-
-            Text(
-                text = "Развоз Квели",
-                style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onBackground,
-                textAlign = TextAlign.Center
-            )
-
-            Text(
-                text = "Быстрая сортировка списков по районам",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center
-            )
-
-            Spacer(Modifier.height(32.dp))
-
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                elevation = CardDefaults.cardElevation(4.dp)
+            Spacer(Modifier.height(18.dp))
+            Surface(
+                shape = RoundedCornerShape(34.dp),
+                color = MaterialTheme.colorScheme.surface,
+                shadowElevation = 10.dp
             ) {
-                Column(modifier = Modifier.padding(20.dp)) {
+                Image(
+                    painter = painterResource(R.drawable.logo_kveli),
+                    contentDescription = "Квели",
+                    modifier = Modifier.size(132.dp).padding(5.dp),
+                    contentScale = ContentScale.Fit
+                )
+            }
+            Spacer(Modifier.height(14.dp))
+            Text("Развоз под контролем", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+            Spacer(Modifier.height(8.dp))
+            Text("Маршруты, адреса и статусы — в одном месте", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+            Spacer(Modifier.height(24.dp))
+            Card(shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Rounded.Info, null, tint = PrimaryBlue)
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            "Как пользоваться",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
+                        Spacer(Modifier.width(9.dp))
+                        Text("Как это работает", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     }
-
-                    Spacer(Modifier.height(16.dp))
-
-                    HelpItem("1", "Выбери своего водителя (№1, №2 или №3)")
-                    HelpItem("2", "Вставь неотсортированный список одним сообщением")
-                    HelpItem("3", "Получи готовый список с группировкой по районам и времени")
-                    HelpItem("4", "Отмечай галочками тех, кого уже развёз")
-                    HelpItem("5", "Если адрес не туда попал — перемести к нужному водителю")
-                    HelpItem("6", "Когда всех развёз — нажми «Завершить поездку»")
+                    HelpItem("01", "Выбери нужного водителя и время развоза.")
+                    HelpItem("02", "Вставь исходный список одним сообщением.")
+                    HelpItem("03", "Приложение распознает адреса и сгруппирует их по районам.")
+                    HelpItem("04", "Отмечай адреса, которые развез, и при необходимости меняй их порядок.")
+                    HelpItem("05", "Заверши поездку, когда развоз был выполнен.")
                 }
             }
-
-            Spacer(Modifier.height(20.dp))
-
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
-            ) {
-                Column(modifier = Modifier.padding(20.dp)) {
-                    Text(
-                        "Водители",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    DriverInfo("№1", "СЗР + ЮЗР")
-                    DriverInfo("№2", "ЦЕНТР + НОВЫЙ + НЧК (+ БОГДАНКА)")
-                    DriverInfo("№3", "НЮР + КУГЕСИ (+ БОГДАНКА)")
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        "Богданка автоматически назначается водителю с меньшим числом людей.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
-                    )
+            Spacer(Modifier.height(14.dp))
+            Card(shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
+                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Зоны водителей", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                    DriverInfo("01", "СЗР + ЮЗР")
+                    DriverInfo("02", "ЦЕНТР + НОВЫЙ + НЧК (+ БОГДАНКА)")
+                    DriverInfo("03", "НЮР + КУГЕСИ (+ БОГДАНКА)")
+                    Text("Богданка автоматически распределяется между водителями 2 и 3 — она назначается тому, у кого меньше людей.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f))
                 }
             }
-
-            Spacer(Modifier.height(40.dp))
-
-            Text(
-                text = "Нажми в любое место, чтобы продолжить",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center
-            )
-
-            Spacer(Modifier.height(32.dp))
+            Spacer(Modifier.height(28.dp))
+            Text("Нажми в любое место, чтобы продолжить", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(28.dp))
         }
     }
 }
 
 @Composable
 private fun HelpItem(number: String, text: String) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 6.dp),
-        verticalAlignment = Alignment.Top
-    ) {
-        Box(
-            modifier = Modifier
-                .size(28.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(PrimaryBlue),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                number,
-                color = Color.White,
-                fontWeight = FontWeight.Bold,
-                fontSize = 14.sp
-            )
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+        Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)) {
+            Text(number, modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp), color = PrimaryBlue, fontWeight = FontWeight.Bold, fontSize = 11.sp)
         }
         Spacer(Modifier.width(12.dp))
-        Text(
-            text,
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.weight(1f)
-        )
+        Text(text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
     }
 }
 
 @Composable
 private fun DriverInfo(num: String, desc: String) {
-    Row(
-        modifier = Modifier.padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            num,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onPrimaryContainer,
-            modifier = Modifier.width(36.dp)
-        )
-        Text(
-            desc,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onPrimaryContainer
-        )
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)) {
+            Text(num, modifier = Modifier.padding(8.dp), color = MaterialTheme.colorScheme.onPrimaryContainer, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+        }
+        Spacer(Modifier.width(11.dp))
+        Text(desc, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
     }
 }
-
-

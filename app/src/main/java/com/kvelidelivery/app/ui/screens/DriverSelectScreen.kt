@@ -7,6 +7,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -25,6 +26,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.kvelidelivery.app.R
 import com.kvelidelivery.app.data.Driver
@@ -57,70 +59,95 @@ fun DriverSelectScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(
-                    Brush.verticalGradient(
-                        listOf(PrimaryBlue, PrimaryBlue.copy(alpha = 0.85f))
+                    Brush.linearGradient(
+                        listOf(Color(0xFF253B9B), Color(0xFF5368F7), Color(0xFF7488FF))
                     )
                 )
-                .padding(horizontal = 24.dp, vertical = 28.dp),
-            contentAlignment = Alignment.Center
+                .statusBarsPadding()
+                .padding(horizontal = 22.dp, vertical = 18.dp)
         ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Image(
-                    painter = painterResource(R.drawable.logo_kveli),
-                    contentDescription = "Квели",
-                    modifier = Modifier
-                        .height(56.dp)
-                        .padding(bottom = 8.dp),
-                    contentScale = ContentScale.Fit
-                )
-                Text(
-                    "Привет!",
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = Color.White,
-                    fontWeight = FontWeight.Bold,
-                    textAlign = TextAlign.Center
-                )
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    todayDate,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = Color.White.copy(alpha = 0.9f),
-                    textAlign = TextAlign.Center
-                )
-                Spacer(Modifier.height(10.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Surface(
+                    shape = RoundedCornerShape(19.dp),
+                    color = Color(0xFFFFFDF7),
+                    shadowElevation = 5.dp
                 ) {
-                    Icon(
-                        Icons.Rounded.Schedule,
-                        contentDescription = null,
-                        tint = Color.White.copy(alpha = 0.9f),
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        "Слоты: ${timeSlots.joinToString(", ")}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = Color.White.copy(alpha = 0.9f),
-                        textAlign = TextAlign.Center
+                    Image(
+                        painter = painterResource(R.drawable.logo_kveli),
+                        contentDescription = "Квели",
+                        modifier = Modifier.size(66.dp).padding(3.dp),
+                        contentScale = ContentScale.Fit
                     )
                 }
+                Spacer(Modifier.width(12.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        "Развоз Квели",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                Surface(
+                    color = Color.White.copy(alpha = 0.16f),
+                    shape = RoundedCornerShape(50)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Rounded.Schedule, null, tint = Color.White, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            todayDate,
+                            color = Color.White,
+                            fontSize = 10.sp,
+                            lineHeight = 12.sp,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(22.dp))
+            Text(
+                "Планирование развоза",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                color = Color.White
+            )
+            Spacer(Modifier.height(5.dp))
+            Text(
+                "Выбери водителя, время и подготовь список",
+                style = MaterialTheme.typography.bodyMedium,
+                color = Color.White.copy(alpha = 0.78f)
+            )
+            Spacer(Modifier.height(14.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Schedule, null, tint = Color.White.copy(alpha = 0.9f), modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(7.dp))
+                Text(
+                    "Время развоза · ${timeSlots.joinToString(" / ")}",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = Color.White.copy(alpha = 0.95f)
+                )
             }
         }
 
         Column(
             modifier = Modifier
-                .fillMaxSize()
+                .weight(1f)
+                .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(20.dp)
+                .padding(horizontal = 18.dp, vertical = 22.dp)
         ) {
             Text(
-                "Режим слотов",
+                "ВРЕМЯ РАЗВОЗА",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.padding(bottom = 8.dp)
@@ -164,18 +191,15 @@ fun DriverSelectScreen(
             Spacer(Modifier.height(20.dp))
 
             Text(
-                "Выбери водителя",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 16.dp),
-                textAlign = TextAlign.Center
+                "Кто сегодня за рулём?",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(top = 8.dp, bottom = 14.dp)
             )
 
             Driver.entries.forEach { driver ->
                 DriverCard(driver = driver, onClick = { onSelect(driver) })
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(10.dp))
             }
 
             if (onSaveEmployeeBase != null || onImportEmployeeBase != null || onViewEmployeeBase != null) {
@@ -261,7 +285,7 @@ fun DriverSelectScreen(
 
     if (showBaseDialog && onViewEmployeeBase != null) {
         val records = remember(showBaseDialog) { onViewEmployeeBase.invoke() }
-        val dateFmt = SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault())
+        val dateFmt = SimpleDateFormat("dd.MM.yyyy · HH:mm", Locale.getDefault())
 
         Dialog(onDismissRequest = { showBaseDialog = false }) {
             Card(
@@ -340,22 +364,23 @@ private fun DriverCard(driver: Driver, onClick: () -> Unit) {
     Card(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(22.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(20.dp),
+                .padding(horizontal = 18.dp, vertical = 17.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
-                    .size(56.dp)
+                    .size(52.dp)
                     .background(
-                        PrimaryBlue.copy(alpha = 0.12f),
-                        RoundedCornerShape(16.dp)
+                        PrimaryBlue.copy(alpha = 0.11f),
+                        RoundedCornerShape(17.dp)
                     ),
                 contentAlignment = Alignment.Center
             ) {
@@ -363,21 +388,32 @@ private fun DriverCard(driver: Driver, onClick: () -> Unit) {
                     Icons.Rounded.DirectionsCar,
                     contentDescription = null,
                     tint = PrimaryBlue,
-                    modifier = Modifier.size(28.dp)
+                    modifier = Modifier.size(26.dp)
                 )
             }
-            Spacer(Modifier.width(16.dp))
-            Column(modifier = Modifier.weight(1f)) {
+            Spacer(Modifier.width(15.dp))
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
                     driver.title,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
-                Spacer(Modifier.height(4.dp))
                 Text(
                     driver.description,
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Surface(
+                shape = CircleShape,
+                color = PrimaryBlue.copy(alpha = 0.09f)
+            ) {
+                Text(
+                    text = driver.number.toString(),
+                    color = PrimaryBlue,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp,
+                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp)
                 )
             }
         }

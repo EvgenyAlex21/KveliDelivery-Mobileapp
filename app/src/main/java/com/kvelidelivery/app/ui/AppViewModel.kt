@@ -111,7 +111,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             val now = java.time.LocalDateTime.now()
             val days = listOf("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс")
             val day = days[now.dayOfWeek.value - 1]
-            return "$day ${now.format(java.time.format.DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm"))}"
+            return "${day.uppercase(java.util.Locale("ru"))} · ${now.format(java.time.format.DateTimeFormatter.ofPattern("dd.MM.yyyy", java.util.Locale("ru")))} · ${now.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))}"
         }
 
     val timeSlots: List<String>

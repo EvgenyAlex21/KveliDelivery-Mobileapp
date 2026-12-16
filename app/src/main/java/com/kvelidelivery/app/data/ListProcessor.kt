@@ -12,6 +12,14 @@ object ListProcessor {
     @Volatile
     var employeeStore: EmployeeStore? = null
 
+    private fun capitalizeFirstLetter(value: String): String {
+        val trimmed = value.trim()
+        if (trimmed.isEmpty()) return trimmed
+        return trimmed.replaceFirstChar { first ->
+            if (first.isLowerCase()) first.titlecase() else first.toString()
+        }
+    }
+
     private fun normalize(text: String?): String {
         if (text.isNullOrBlank()) return ""
         var t = text.lowercase().trim()
@@ -863,8 +871,8 @@ object ListProcessor {
                     people.add(
                         Person(
                             id = UUID.randomUUID().toString(),
-                            name = nm,
-                            address = addressClean.ifBlank { address },
+                            name = nm?.let(::capitalizeFirstLetter),
+                            address = capitalizeFirstLetter(addressClean.ifBlank { address }),
                             district = district,
                             role = currentRole,
                             timeGroup = timeGroup,
