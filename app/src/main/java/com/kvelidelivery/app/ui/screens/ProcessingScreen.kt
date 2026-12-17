@@ -43,7 +43,7 @@ fun ProcessingScreen() {
                 }
             }
             Spacer(Modifier.height(30.dp))
-            Text("Собираем маршрут", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Text("Собираем развоз", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(8.dp))
             Text(
                 "Распознаем адреса и распределяем их по районам для развоза...",

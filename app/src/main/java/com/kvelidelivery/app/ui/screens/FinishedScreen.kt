@@ -44,7 +44,7 @@ fun FinishedScreen() {
                 }
             }
             Spacer(Modifier.height(28.dp))
-            Text("Маршрут завершён", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+            Text("Развоз завершен", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
             Spacer(Modifier.height(8.dp))
             Text("Отличная работа! Можно выдохнуть...", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
         }

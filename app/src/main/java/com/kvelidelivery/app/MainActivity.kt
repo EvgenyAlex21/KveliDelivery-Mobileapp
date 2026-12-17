@@ -2,6 +2,7 @@ package com.kvelidelivery.app
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -9,6 +10,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
@@ -36,6 +40,10 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun KveliDeliveryApp(viewModel: AppViewModel = viewModel()) {
+    BackHandler(enabled = viewModel.currentScreen == Screen.Statistics) {
+        viewModel.closeStatistics()
+    }
+
     val updateInfo = viewModel.updateAvailable
     if (viewModel.updateDialogVisible && updateInfo != null) {
         UpdateDialog(
@@ -61,7 +69,13 @@ fun KveliDeliveryApp(viewModel: AppViewModel = viewModel()) {
     AnimatedContent(
         targetState = viewModel.currentScreen,
         transitionSpec = {
-            fadeIn() togetherWith fadeOut()
+            (fadeIn(tween(220)) + slideInVertically(
+                animationSpec = tween(260),
+                initialOffsetY = { height -> height / 18 }
+            )) togetherWith (fadeOut(tween(170)) + slideOutVertically(
+                animationSpec = tween(170),
+                targetOffsetY = { height -> -height / 24 }
+            ))
         },
         label = "screen"
     ) { screen ->
@@ -73,6 +87,7 @@ fun KveliDeliveryApp(viewModel: AppViewModel = viewModel()) {
                 slotMode = viewModel.slotMode,
                 onSlotModeChange = { viewModel.updateSlotMode(it) },
                 onSelect = { viewModel.selectDriver(it) },
+                onOpenStatistics = { viewModel.openStatistics() },
                 employeeBaseCount = viewModel.employeeBaseCount,
                 baseMessage = viewModel.lastBaseMessage,
                 onSaveEmployeeBase = { viewModel.saveEmployeeBaseToDownloads() },
@@ -114,6 +129,7 @@ fun KveliDeliveryApp(viewModel: AppViewModel = viewModel()) {
                         timeSlots = viewModel.timeSlots,
                         structured = viewModel.structured,
                         undefinedPeople = viewModel.undefinedPeople,
+                        onOpenStatistics = { viewModel.openStatistics() },
                         onToggleDelivered = { viewModel.toggleDelivered(it) },
                         onMoveToDriver = { id, drv -> viewModel.movePersonToDriver(id, drv) },
                         onMoveToDistrict = { id, dist -> viewModel.movePersonToDistrict(id, dist) },
@@ -129,6 +145,10 @@ fun KveliDeliveryApp(viewModel: AppViewModel = viewModel()) {
                     )
                 }
             }
+            is Screen.Statistics -> StatisticsScreen(
+                onBack = { viewModel.closeStatistics() },
+                loadAnalytics = { start, end -> viewModel.loadDeliveryAnalytics(start, end) }
+            )
             is Screen.Finished -> FinishedScreen()
         }
     }

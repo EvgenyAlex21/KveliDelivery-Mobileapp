@@ -1,6 +1,10 @@
 package com.kvelidelivery.app.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
@@ -26,6 +30,7 @@ import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material.icons.rounded.DirectionsCar
+import androidx.compose.material.icons.rounded.PieChart
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -54,6 +59,7 @@ fun ResultScreen(
     timeSlots: List<String>,
     structured: List<TimeSlotGroup>,
     undefinedPeople: List<Person>,
+    onOpenStatistics: () -> Unit,
     onToggleDelivered: (String) -> Unit,
     onMoveToDriver: (String, Driver) -> Unit,
     onMoveToDistrict: (String, String) -> Unit,
@@ -82,10 +88,10 @@ fun ResultScreen(
         }
         totals
     }
-    val selectedDriverPeople = remember(structured, selectedDriver) {
+    val selectedDriverPeople = remember(structured, viewedDriver) {
         structured.flatMap { slot ->
             slot.drivers
-                .filter { it.driver == selectedDriver }
+                .filter { it.driver == viewedDriver }
                 .flatMap { section -> section.districts.flatMap { it.people } }
         }
     }
@@ -105,8 +111,13 @@ fun ResultScreen(
             TopAppBar(
                 title = {
                     Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                        Text("Развоз", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                        Text("Твой список", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                         Text(todayDate, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                },
+                actions = {
+                    IconButton(onClick = onOpenStatistics) {
+                        Icon(Icons.Rounded.PieChart, contentDescription = "Статистика")
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background)
@@ -168,14 +179,14 @@ fun ResultScreen(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(
-                                    "ТВОЙ РАЗВОЗ",
+                                    "ТВОЙ СПИСОК",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.72f),
                                     fontWeight = FontWeight.Bold,
                                     letterSpacing = 1.3.sp
                                 )
                                 Text(
-                                    selectedDriver.title,
+                                    viewedDriver.title,
                                     style = MaterialTheme.typography.headlineSmall,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                                     fontWeight = FontWeight.Bold
@@ -222,7 +233,7 @@ fun ResultScreen(
                                 verticalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
                                 Text("$selectedDriverTotal", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer, textAlign = TextAlign.Center)
-                                Text("Адресов", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.72f), textAlign = TextAlign.Center, maxLines = 2)
+                                Text("Твои", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.72f), textAlign = TextAlign.Center, maxLines = 2)
                             }
                             Column(
                                 modifier = Modifier.weight(1f),
@@ -377,6 +388,7 @@ fun ResultScreen(
                 },
                 onMoveToDriver = {
                     onMoveToDriver(person.id, it)
+                    viewedDriver = it
                     movePerson = null
                 },
                 onMoveToDistrict = {
@@ -434,6 +446,7 @@ private fun DriverSectionContent(
     Card(
         modifier = Modifier
             .fillMaxWidth()
+            .animateContentSize()
             .clip(RoundedCornerShape(16.dp)),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(
@@ -504,13 +517,23 @@ private fun PersonRow(
     onMoveDown: () -> Unit,
     onEdit: () -> Unit
 ) {
-    val alpha = if (person.isDelivered) 0.5f else 1f
+    val alpha by animateFloatAsState(
+        targetValue = if (person.isDelivered) 0.56f else 1f,
+        animationSpec = tween(240),
+        label = "person_completion_alpha"
+    )
+    val mainTextColor by animateColorAsState(
+        targetValue = if (person.isDelivered) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+        animationSpec = tween(240),
+        label = "person_completion_color"
+    )
     val textDecoration = if (person.isDelivered) TextDecoration.LineThrough else TextDecoration.None
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 2.dp)
+            .animateContentSize()
             .then(
                 if (isReorderTarget) {
                     Modifier
@@ -543,6 +566,7 @@ private fun PersonRow(
                     text = "$namePart${person.address}",
                     style = MaterialTheme.typography.bodyMedium,
                     textDecoration = textDecoration,
+                    color = mainTextColor,
                     fontWeight = if (person.isDelivered) FontWeight.Normal else FontWeight.Medium
                 )
                 Row {

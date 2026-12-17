@@ -1,5 +1,6 @@
 package com.kvelidelivery.app.ui.screens
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -14,6 +15,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.PieChart
 import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -45,6 +47,7 @@ fun DriverSelectScreen(
     slotMode: SlotMode,
     onSlotModeChange: (SlotMode) -> Unit,
     onSelect: (Driver) -> Unit,
+    onOpenStatistics: () -> Unit = {},
     employeeBaseCount: Int = 0,
     baseMessage: String? = null,
     onSaveEmployeeBase: (() -> Unit)? = null,
@@ -115,12 +118,20 @@ fun DriverSelectScreen(
                 }
             }
             Spacer(Modifier.height(22.dp))
-            Text(
-                "Планирование развоза",
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
-                color = Color.White
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "Планирование развоза",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    modifier = Modifier.weight(1f)
+                )
+                Surface(color = Color.White.copy(alpha = 0.16f), shape = CircleShape) {
+                    IconButton(onClick = onOpenStatistics, modifier = Modifier.size(40.dp)) {
+                        Icon(Icons.Rounded.PieChart, contentDescription = "Статистика развоза", tint = Color.White)
+                    }
+                }
+            }
             Spacer(Modifier.height(5.dp))
             Text(
                 "Выбери водителя, время и подготовь список",
@@ -191,7 +202,7 @@ fun DriverSelectScreen(
             Spacer(Modifier.height(20.dp))
 
             Text(
-                "Кто сегодня за рулём?",
+                "Кто сегодня за рулем?",
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(top = 8.dp, bottom = 14.dp)
@@ -363,7 +374,7 @@ fun DriverSelectScreen(
 private fun DriverCard(driver: Driver, onClick: () -> Unit) {
     Card(
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().animateContentSize(),
         shape = RoundedCornerShape(22.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),

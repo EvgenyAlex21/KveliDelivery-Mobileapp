@@ -31,7 +31,7 @@ import kotlinx.coroutines.withContext
  *
  * Прямая ссылка на файл Google Drive:
  *   https://drive.google.com/uc?export=download&id=FILE_ID
- * (FILE_ID берётся из ссылки «Поделиться»).
+ * (FILE_ID берется из ссылки «Поделиться»).
  *
  * Локальная БД (EmployeeStore / SessionStore) хранится в SharedPreferences
  * и НЕ стирается при обновлении APK поверх существующего пакета.
@@ -247,7 +247,7 @@ class UpdateChecker(private val context: Context) {
         if (contentType.contains("text/html")) {
             conn.disconnect()
             return DownloadResult.Error(
-                "Google Drive всё ещё отдаёт HTML вместо APK. " +
+                "Google Drive все еще отдает HTML вместо APK. " +
                     "Попробуйте перезалить файл или использовать другой хостинг."
             )
         }
@@ -301,7 +301,7 @@ class UpdateChecker(private val context: Context) {
                     "Скачалась HTML-страница вместо APK. Google Drive блокирует прямую загрузку."
                 )
             }
-            return DownloadResult.Error("Файл APK слишком маленький или повреждён (${outFile.length()} байт)")
+            return DownloadResult.Error("Файл APK слишком маленький или поврежден (${outFile.length()} байт)")
         }
         val magic = ByteArray(2)
         outFile.inputStream().use { it.read(magic) }

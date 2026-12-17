@@ -1,5 +1,11 @@
 package com.kvelidelivery.app.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -62,7 +68,7 @@ fun InputScreen(
                 ) {
                     Icon(Icons.Rounded.Route, null)
                     Spacer(Modifier.width(9.dp))
-                    Text("Сформировать маршрут", fontWeight = FontWeight.Bold)
+                    Text("Сформировать развоз", fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -105,7 +111,7 @@ fun InputScreen(
             OutlinedTextField(
                 value = inputText,
                 onValueChange = onInputChange,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 260.dp, max = 480.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 260.dp, max = 480.dp).animateContentSize(),
                 placeholder = { Text("Вставь сюда текст списка…") },
                 shape = RoundedCornerShape(20.dp),
                 colors = OutlinedTextFieldDefaults.colors(
@@ -114,9 +120,15 @@ fun InputScreen(
                 )
             )
 
-            if (errorMessage != null) {
-                Surface(color = MaterialTheme.colorScheme.errorContainer, shape = RoundedCornerShape(14.dp)) {
-                    Text(errorMessage, modifier = Modifier.padding(13.dp), color = MaterialTheme.colorScheme.onErrorContainer, style = MaterialTheme.typography.bodySmall)
+            AnimatedVisibility(
+                visible = errorMessage != null,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically()
+            ) {
+                errorMessage?.let { message ->
+                    Surface(color = MaterialTheme.colorScheme.errorContainer, shape = RoundedCornerShape(14.dp)) {
+                        Text(message, modifier = Modifier.padding(13.dp), color = MaterialTheme.colorScheme.onErrorContainer, style = MaterialTheme.typography.bodySmall)
+                    }
                 }
             }
 

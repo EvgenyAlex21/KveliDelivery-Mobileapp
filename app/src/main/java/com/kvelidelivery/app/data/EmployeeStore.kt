@@ -142,6 +142,43 @@ class EmployeeStore(context: Context) {
         return null
     }
 
+    fun findNameByKnown(address: String?): String? {
+        if (address.isNullOrBlank()) return null
+        val a = address.lowercase().trim().replace('ё', 'е').replace(Regex("\\s+"), " ")
+        val records = loadAll()
+        records.firstOrNull {
+            it.address.lowercase().trim().replace('ё', 'е').replace(Regex("\\s+"), " ") == a
+        }?.name?.let { return it }
+        val matches = records.filter {
+            val known = it.address.lowercase().trim().replace('ё', 'е').replace(Regex("\\s+"), " ")
+            known.length >= 5 && (a.contains(known) || known.contains(a))
+        }.mapNotNull { it.name }.distinct()
+        return matches.singleOrNull()
+    }
+
+    fun findRoleByKnown(name: String?, address: String?): String? {
+        val records = loadAll().filter { !it.role.isNullOrBlank() }
+        if (records.isEmpty()) return null
+        val n = name?.lowercase()?.trim()?.replace('ё', 'е').orEmpty()
+        val a = address?.lowercase()?.trim()?.replace('ё', 'е')?.replace(Regex("\\s+"), " ").orEmpty()
+        if (a.isNotBlank()) {
+            records.firstOrNull {
+                it.address.lowercase().trim().replace('ё', 'е').replace(Regex("\\s+"), " ") == a &&
+                    (n.isBlank() || it.name?.lowercase()?.trim()?.replace('ё', 'е') == n)
+            }?.role?.let { return it }
+        }
+        if (n.isNotBlank()) {
+            val matching = records.filter { it.name?.lowercase()?.trim()?.replace('ё', 'е') == n }
+            val roles = matching.mapNotNull { it.role }.distinct()
+            if (roles.size == 1) return roles.first()
+            if (a.isNotBlank()) matching.firstOrNull {
+                val known = it.address.lowercase().trim().replace('ё', 'е')
+                known == a || a.contains(known) || known.contains(a)
+            }?.role?.let { return it }
+        }
+        return null
+    }
+
     fun clear() {
         prefs.edit().remove(KEY_RECORDS).apply()
     }

@@ -14,6 +14,7 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.kvelidelivery.app.data.Driver
+import com.kvelidelivery.app.data.DeliveryStatsStore
 import com.kvelidelivery.app.data.EmployeeStore
 import com.kvelidelivery.app.data.ListProcessor
 import com.kvelidelivery.app.data.Person
@@ -35,6 +36,7 @@ sealed class Screen {
     data object Processing : Screen()
     data object Result : Screen()
     data object Finished : Screen()
+    data object Statistics : Screen()
 
     fun name(): String = when (this) {
         Help -> "Help"
@@ -43,6 +45,7 @@ sealed class Screen {
         Processing -> "Processing"
         Result -> "Result"
         Finished -> "Finished"
+        Statistics -> "Statistics"
     }
 
     companion object {
@@ -52,6 +55,7 @@ sealed class Screen {
             "Result" -> Result
             "Processing" -> Result
             "Finished" -> Help
+            "Statistics" -> DriverSelect
             else -> Help
         }
     }
@@ -62,9 +66,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val store = SessionStore(application)
     private val employeeStore = EmployeeStore(application)
     private val updateChecker = UpdateChecker(application)
+    private val deliveryStatsStore = DeliveryStatsStore(application)
+
 
     var currentScreen by mutableStateOf<Screen>(Screen.Help)
         private set
+
+    private var statisticsReturnScreen: Screen = Screen.DriverSelect
 
     var employeeBaseCount by mutableStateOf(0)
         private set
@@ -159,6 +167,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
+    private fun recordDeliveryStatsSafely(sourceText: String, parsedPeople: List<Person>) {
+        runCatching {
+            deliveryStatsStore.recordProcessedList(sourceText, parsedPeople, structured)
+        }
+    }
+
     fun skipHelp() {
         currentScreen = Screen.DriverSelect
         persist()
@@ -173,7 +187,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun updateSlotMode(mode: SlotMode) {
         if (slotMode == mode) return
         slotMode = mode
-        if (people.isNotEmpty()) rebuildStructured()
+        if (people.isNotEmpty()) {
+            rebuildStructured()
+        }
         persist()
     }
 
@@ -207,15 +223,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     persist()
                     return@launch
                 }
-                people = parsed
-                employeeStore.recordPeople(parsed)
+                people = ListProcessor.initializeOrderIndices(parsed)
+                employeeStore.recordPeople(people)
                 employeeBaseCount = employeeStore.count()
-                val hasNight = parsed.any { it.timeGroup in listOf("00:00", "01:00") }
+                val hasNight = people.any { it.timeGroup in listOf("00:00", "01:00") }
                 val isWeekendNight = ListProcessor.getTimeSlots(SlotMode.AUTO).size >= 4
                 if (hasNight || (isWeekendNight && slotMode == SlotMode.AUTO) || slotMode == SlotMode.UNTIL_01) {
                     if (hasNight) slotMode = SlotMode.UNTIL_01
                 }
                 rebuildStructured()
+                recordDeliveryStatsSafely(inputText, people)
                 currentScreen = Screen.Result
                 persist()
             } catch (e: Exception) {
@@ -284,8 +301,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         people = people.map {
             if (it.id == personId) {
                 it.copy(
-                    name = name?.takeIf { n -> n.isNotBlank() },
-                    address = address.trim(),
+                    name = name?.takeIf { n -> n.isNotBlank() }?.replaceFirstChar { it.titlecase(java.util.Locale("ru")) },
+                    address = address.trim().replaceFirstChar { it.titlecase(java.util.Locale("ru")) },
                     district = resolvedDistrict,
                     role = role?.takeIf { r -> r.isNotBlank() },
                     timeGroup = clampedTime
@@ -316,8 +333,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             ?: ListProcessor.findDistrict(addr)
         val person = Person(
             id = java.util.UUID.randomUUID().toString(),
-            name = name?.takeIf { it.isNotBlank() },
-            address = addr,
+            name = name?.takeIf { it.isNotBlank() }?.replaceFirstChar { it.titlecase(java.util.Locale("ru")) },
+            address = addr.replaceFirstChar { it.titlecase(java.util.Locale("ru")) },
             district = resolvedDistrict,
             role = role?.takeIf { it.isNotBlank() },
             timeGroup = clampedTime,
@@ -341,19 +358,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val targetIdx = idx + direction
         if (targetIdx < 0 || targetIdx >= group.size) return
 
-        val a = group[idx]
-        val b = group[targetIdx]
-        val orderA = a.orderIndex
-        val orderB = b.orderIndex
-        val newOrderA = if (orderA != orderB) orderB else orderA + direction
-        val newOrderB = if (orderA != orderB) orderA else orderB - direction
+        val reordered = group.toMutableList()
+        val moved = reordered.removeAt(idx)
+        reordered.add(targetIdx, moved)
+        val newIndexes = reordered.mapIndexed { index, item -> item.id to index }.toMap()
 
-        people = people.map {
-            when (it.id) {
-                a.id -> it.copy(orderIndex = newOrderA)
-                b.id -> it.copy(orderIndex = newOrderB)
-                else -> it
-            }
+        people = people.map { person ->
+            val newIndex = newIndexes[person.id]
+            if (newIndex != null) person.copy(orderIndex = newIndex) else person
         }
         rebuildStructured()
         persist()
@@ -383,6 +395,21 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun resetToDriverSelect() {
         currentScreen = Screen.DriverSelect
         persist()
+    }
+
+    fun openStatistics() {
+        if (currentScreen == Screen.DriverSelect || currentScreen == Screen.Result) {
+            statisticsReturnScreen = currentScreen
+        }
+        currentScreen = Screen.Statistics
+    }
+
+    fun closeStatistics() {
+        currentScreen = statisticsReturnScreen
+    }
+
+    fun loadDeliveryAnalytics(startInclusiveMillis: Long?, endExclusiveMillis: Long?): DeliveryStatsStore.Analytics {
+        return deliveryStatsStore.analytics(startInclusiveMillis, endExclusiveMillis)
     }
 
     fun viewEmployeeBase(): List<EmployeeStore.EmployeeRecord> = employeeStore.loadAll()
