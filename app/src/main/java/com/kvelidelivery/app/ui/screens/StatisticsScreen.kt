@@ -33,11 +33,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.kvelidelivery.app.cloud.BusinessDayClock
 import com.kvelidelivery.app.data.AddressData
 import com.kvelidelivery.app.data.DeliveryStatsStore
 import com.kvelidelivery.app.ui.theme.PrimaryBlue
 import java.time.LocalDate
-import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.temporal.TemporalAdjusters
 import java.util.Locale
@@ -59,10 +59,12 @@ private data class TrendSeries(val points: List<TrendPoint>, val groupingLabel: 
 @Composable
 fun StatisticsScreen(
     onBack: () -> Unit,
+    scopeLabel: String,
+    dataRevision: Long,
     loadAnalytics: (Long?, Long?) -> DeliveryStatsStore.Analytics
 ) {
     val context = LocalContext.current
-    val today = remember { LocalDate.now() }
+    val today = remember { LocalDate.now(BusinessDayClock.zoneId) }
     var period by remember { mutableStateOf(StatsPeriod.TODAY) }
     var customFrom by remember { mutableStateOf(today.minusDays(6)) }
     var customTo by remember { mutableStateOf(today) }
@@ -75,9 +77,9 @@ fun StatisticsScreen(
         StatsPeriod.ALL -> null
         StatsPeriod.CUSTOM -> if (customFrom <= customTo) customFrom to customTo else customTo to customFrom
     }
-    val startMillis = range?.first?.atStartOfDay(ZoneId.systemDefault())?.toInstant()?.toEpochMilli()
-    val endExclusiveMillis = range?.second?.plusDays(1)?.atStartOfDay(ZoneId.systemDefault())?.toInstant()?.toEpochMilli()
-    val analytics = remember(startMillis, endExclusiveMillis) {
+    val startMillis = range?.first?.atStartOfDay(BusinessDayClock.zoneId)?.toInstant()?.toEpochMilli()
+    val endExclusiveMillis = range?.second?.plusDays(1)?.atStartOfDay(BusinessDayClock.zoneId)?.toInstant()?.toEpochMilli()
+    val analytics = remember(startMillis, endExclusiveMillis, dataRevision) {
         loadAnalytics(startMillis, endExclusiveMillis)
     }
     val dateFormatter = remember { DateTimeFormatter.ofPattern("dd.MM.yyyy", Locale("ru")) }
@@ -179,7 +181,7 @@ fun StatisticsScreen(
                         }
                     }
                     Text(
-                        "Локальная статистика · только данные этого устройства",
+                        scopeLabel,
                         modifier = Modifier.fillMaxWidth(),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -296,7 +298,7 @@ fun StatisticsScreen(
             }
 
             item {
-                ChartCard(title = "Время развоза", subtitle = "Когда люди ожидают доставку") {
+                ChartCard(title = "Время развоза", subtitle = "Когда люди ожидают развоз") {
                     val slotValues = timeSlotDisplayCounts(analytics.timeSlots)
                     HorizontalBars(
                         values = slotValues,
@@ -307,7 +309,7 @@ fun StatisticsScreen(
             }
 
             item {
-                ChartCard(title = "Роли сотрудников", subtitle = "Все роли, найденные в обработанных списках") {
+                ChartCard(title = "Роли сотрудников", subtitle = "Все роли в списках") {
                     if (roleValues.isEmpty()) {
                         EmptyChartMessage("Нет данных по ролям")
                     } else {
@@ -364,7 +366,7 @@ fun StatisticsScreen(
 
             item {
                 Text(
-                    "Одинаковый список учитывается один раз за календарный день. Повторная обработка обновляет его данные, но не увеличивает количество списков.",
+                    "Одинаковый список учитывается один раз за календарный день. Повторная обработка обновляет данные, но не увеличивает количество.",
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -792,7 +794,7 @@ private fun districtDisplayCounts(
 }
 
 private fun roleDisplayCounts(roles: Map<String, Int>): List<Pair<String, Int>> {
-    val standardRoleOrder = listOf("офф", "офф-ран", "кух", "клин", "хост", "бар", "дост", "кар", "без роли")
+    val standardRoleOrder = listOf("офф", "офф-ран", "кух", "клин", "хост", "бар", "дост", "кар", "мен", "без роли")
 
     fun canonicalRole(raw: String): String {
         val key = raw.trim().lowercase(Locale("ru")).replace('ё', 'е').replace(Regex("\\s+"), " ")
@@ -805,6 +807,7 @@ private fun roleDisplayCounts(roles: Map<String, Int>): List<Pair<String, Int>> 
             "бар", "бармен", "барменчики" -> "бар"
             "дост", "доставка" -> "дост"
             "кар", "караоке", "ка" -> "кар"
+            "мен", "менеджер", "менеджеры", "мен" -> "мен"
             "без роли", "не указана", "не указано", "" -> "без роли"
             else -> raw.trim()
         }
@@ -812,13 +815,14 @@ private fun roleDisplayCounts(roles: Map<String, Int>): List<Pair<String, Int>> 
 
     fun displayRole(code: String): String = when (code) {
         "офф" -> "Официанты (офф)"
-        "офф-ран" -> "Официанты · раннеры (офф-ран)"
+        "офф-ран" -> "Официанты-раннеры (офф-ран)"
         "кух" -> "Кухня (кух)"
         "клин" -> "Клининг (клин)"
         "хост" -> "Хостес (хост)"
         "бар" -> "Бар (бар)"
         "дост" -> "Доставка (дост)"
         "кар" -> "Караоке (кар)"
+        "мен" -> "Менеджеры (мен)"
         "без роли" -> "Без роли (—)"
         else -> {
             val label = code.replaceFirstChar { it.titlecase(Locale("ru")) }
@@ -927,5 +931,5 @@ private fun hsvChartColor(hue: Float, saturation: Float, value: Float): Color {
 
 private object InstantDate {
     fun epochDay(timestamp: Long): Long = java.time.Instant.ofEpochMilli(timestamp)
-        .atZone(ZoneId.systemDefault()).toLocalDate().toEpochDay()
+        .atZone(BusinessDayClock.zoneId).toLocalDate().toEpochDay()
 }

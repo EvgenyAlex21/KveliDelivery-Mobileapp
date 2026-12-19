@@ -1,0 +1,5 @@
+# Android app receives only the public Supabase URL and anon/publishable key.
+
+sdk.dir=C:/Users/YOUR_USER/AppData/Local/Android/Sdk
+SUPABASE_URL=https://YOUR_PROJECT_REF.supabase.co
+SUPABASE_ANON_KEY=YOUR_SUPABASE_PUBLISHABLE_OR_ANON_KEY

@@ -1,0 +1,5 @@
+[functions.driver-api]
+verify_jwt = false
+
+[functions.developer-api]
+verify_jwt = false

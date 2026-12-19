@@ -2,8 +2,10 @@ package com.kvelidelivery.app.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
@@ -31,6 +33,10 @@ import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.PieChart
+import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.Map
+import com.kvelidelivery.app.cloud.CloudApi
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -51,7 +57,7 @@ import com.kvelidelivery.app.ui.theme.AccentGreen
 import com.kvelidelivery.app.ui.theme.PrimaryBlue
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun ResultScreen(
     selectedDriver: Driver,
@@ -67,13 +73,25 @@ fun ResultScreen(
     onReorder: (String, Int) -> Unit,
     onUpdatePerson: (String, String?, String, String?, String?, String) -> Unit,
     onAddPerson: (String?, String, String?, String?, String) -> Unit,
-    onFinish: () -> Unit
+    onFinish: () -> Unit,
+    cloudStatus: String? = null,
+    sharedBoardEnabled: Boolean = true,
+    errorMessage: String? = null,
+    onDismissErrorMessage: () -> Unit = {},
+    liveLocations: List<CloudApi.DriverLocation> = emptyList(),
+    locationSharingStatus: String = "",
+    onOpenLiveMap: () -> Unit = {},
+    onRefreshLiveMap: () -> Unit = {},
+    onCorrectOriginalList: () -> Unit = {},
+    canCorrectOriginalList: Boolean = false,
+    developerImpersonation: Boolean = false
 ) {
     var viewedDriver by remember { mutableStateOf(selectedDriver) }
     var movePerson by remember { mutableStateOf<Person?>(null) }
     var reorderPersonId by remember { mutableStateOf<String?>(null) }
     var editPerson by remember { mutableStateOf<Person?>(null) }
     var showAddPerson by remember { mutableStateOf(false) }
+    var showFinishConfirmation by remember { mutableStateOf(false) }
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
@@ -113,9 +131,44 @@ fun ResultScreen(
                     Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                         Text("Твой список", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                         Text(todayDate, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (!sharedBoardEnabled) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Icon(
+                                    Icons.Rounded.CloudOff,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(13.dp),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    "Локальный список · только на устройстве",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        } else if (!cloudStatus.isNullOrBlank()) {
+                            val connected = cloudStatus.contains("подключено", ignoreCase = true) ||
+                                cloudStatus.contains("актуальна", ignoreCase = true) ||
+                                cloudStatus.contains("синхронизация", ignoreCase = true)
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Icon(
+                                    if (connected) Icons.Rounded.CloudDone else Icons.Rounded.CloudOff,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(13.dp),
+                                    tint = if (connected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                                )
+                                Text(
+                                    if (connected) "Общий список · автообновление" else "Нет связи · локальное сохранение",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (connected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                                )
+                            }
+                        }
                     }
                 },
                 actions = {
+                    IconButton(onClick = onOpenLiveMap) {
+                        Icon(Icons.Rounded.Map, contentDescription = "Карта водителей")
+                    }
                     IconButton(onClick = onOpenStatistics) {
                         Icon(Icons.Rounded.PieChart, contentDescription = "Статистика")
                     }
@@ -139,7 +192,7 @@ fun ResultScreen(
                 modifier = Modifier.navigationBarsPadding()
             ) {
                 Button(
-                    onClick = onFinish,
+                    onClick = { showFinishConfirmation = true },
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 12.dp)
@@ -150,7 +203,7 @@ fun ResultScreen(
                     Icon(Icons.Rounded.Flag, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        "Завершить поездку",
+                        "Завершить развоз",
                         fontWeight = FontWeight.SemiBold,
                         style = MaterialTheme.typography.titleMedium
                     )
@@ -166,6 +219,13 @@ fun ResultScreen(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 18.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            item(key = "shared-board-error") {
+                TimedMessage(
+                    message = if (sharedBoardEnabled) errorMessage else null,
+                    tone = MessageTone.Error,
+                    onDismiss = onDismissErrorMessage
+                )
+            }
             item {
                 Surface(
                     color = MaterialTheme.colorScheme.primaryContainer,
@@ -256,6 +316,20 @@ fun ResultScreen(
                 }
             }
 
+            if (sharedBoardEnabled && canCorrectOriginalList && !developerImpersonation) {
+                item(key = "correct-original-list") {
+                    OutlinedButton(
+                        onClick = onCorrectOriginalList,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Исправить исходный список")
+                    }
+                }
+            }
+
             item {
                 Row(
                     modifier = Modifier
@@ -308,7 +382,8 @@ fun ResultScreen(
             structured.forEach { slotGroup ->
                 val section = slotGroup.drivers.find { it.driver == viewedDriver }
                 if (section != null) {
-                    item {
+                    item(key = if (sharedBoardEnabled) "time-header-${slotGroup.time}" else null) {
+                        Box(if (sharedBoardEnabled) Modifier.animateItemPlacement(tween(380, easing = FastOutSlowInEasing)) else Modifier) {
                         Text(
                             "--- ДО ${slotGroup.time} ---",
                             style = MaterialTheme.typography.labelLarge,
@@ -319,9 +394,11 @@ fun ResultScreen(
                                 .padding(top = 8.dp, bottom = 4.dp),
                             textAlign = TextAlign.Center
                         )
+                        }
                     }
 
-                    item {
+                    item(key = if (sharedBoardEnabled) "driver-section-${slotGroup.time}-${viewedDriver.number}" else null) {
+                        Box(if (sharedBoardEnabled) Modifier.animateItemPlacement(tween(420, easing = FastOutSlowInEasing)) else Modifier) {
                         DriverSectionContent(
                             section = section,
                             isSelected = section.driver == selectedDriver,
@@ -334,6 +411,7 @@ fun ResultScreen(
                             onReorder = onReorder,
                             onEditRequest = { editPerson = it }
                         )
+                        }
                     }
                 }
             }
@@ -352,6 +430,7 @@ fun ResultScreen(
                     )
                 }
                 items(undefinedPeople, key = { it.id }) { person ->
+                    Box(if (sharedBoardEnabled) Modifier.animateItemPlacement(tween(380, easing = FastOutSlowInEasing)) else Modifier) {
                     PersonRow(
                         person = person,
                         isReorderTarget = reorderPersonId == person.id,
@@ -364,6 +443,7 @@ fun ResultScreen(
                         onMoveDown = { onReorder(person.id, 1) },
                         onEdit = { editPerson = person }
                     )
+                    }
                 }
             }
 
@@ -425,6 +505,31 @@ fun ResultScreen(
             onSave = { name, address, district, role, timeGroup ->
                 onAddPerson(name, address, district, role, timeGroup)
                 showAddPerson = false
+            }
+        )
+    }
+
+    if (showFinishConfirmation) {
+        AlertDialog(
+            onDismissRequest = { showFinishConfirmation = false },
+            icon = { Icon(Icons.Rounded.Flag, contentDescription = null, tint = AccentGreen) },
+            title = { Text("Завершить развоз?") },
+            text = {
+                Text(
+                    if (sharedBoardEnabled) {
+                        "Рабочее место освободится, но общий список сохранится. Чтобы продолжить после случайного завершения, выберите того же водителя — приложение восстановит текущий список."
+                    } else {
+                        "Текущий локальный список и отметки будут очищены на этом устройстве. После завершения можно будет сформировать новый список."
+                    }
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { showFinishConfirmation = false; onFinish() }) {
+                    Text("Завершить", color = AccentGreen)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showFinishConfirmation = false }) { Text("Продолжить развоз") }
             }
         )
     }

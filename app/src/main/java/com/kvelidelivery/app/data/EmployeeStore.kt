@@ -18,9 +18,9 @@ import org.xmlpull.v1.XmlPullParserFactory
 import java.io.StringReader
 import java.io.ByteArrayOutputStream
 
-class EmployeeStore(context: Context) {
+class EmployeeStore(context: Context, preferencesName: String = PREFS_NAME) {
 
-    private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val prefs = context.getSharedPreferences(preferencesName, Context.MODE_PRIVATE)
     private val appContext = context.applicationContext
 
     data class EmployeeRecord(
@@ -97,6 +97,43 @@ class EmployeeStore(context: Context) {
             changed = true
         }
         if (changed) saveAll(existing)
+    }
+
+    fun exportSyncJson(): JSONArray = JSONArray().apply {
+        loadAll().forEach { record ->
+            put(JSONObject().apply {
+                put("key", normalizeKey(record.name, record.address))
+                put("name", record.name)
+                put("role", record.role)
+                put("address", record.address)
+                put("district", record.district)
+                put("addedAt", record.addedAt)
+            })
+        }
+    }
+
+    @Synchronized
+    fun mergeSyncJson(remote: JSONArray) {
+        val merged = linkedMapOf<String, EmployeeRecord>()
+        (loadAll() + buildList {
+            for (i in 0 until remote.length()) {
+                val item = remote.optJSONObject(i) ?: continue
+                val address = item.optString("address").trim()
+                if (address.isBlank()) continue
+                add(EmployeeRecord(
+                    name = item.optString("name").takeIf { it.isNotBlank() && it != "null" },
+                    role = item.optString("role").takeIf { it.isNotBlank() && it != "null" },
+                    address = address,
+                    district = item.optString("district").takeIf { it.isNotBlank() && it != "null" },
+                    addedAt = item.optLong("addedAt", System.currentTimeMillis())
+                ))
+            }
+        }).forEach { record ->
+            val key = normalizeKey(record.name, record.address)
+            val previous = merged[key]
+            if (previous == null || record.addedAt >= previous.addedAt) merged[key] = record
+        }
+        saveAll(merged.values.toList())
     }
 
     fun findDistrictByKnown(name: String?, address: String?): String? {

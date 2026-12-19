@@ -1,6 +1,8 @@
 package com.kvelidelivery.app.ui.screens
 
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -17,6 +19,9 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.PieChart
 import androidx.compose.material.icons.rounded.Upload
+import androidx.compose.material.icons.rounded.AdminPanelSettings
+import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -32,6 +37,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.kvelidelivery.app.R
 import com.kvelidelivery.app.data.Driver
+import com.kvelidelivery.app.cloud.CloudApi
 import com.kvelidelivery.app.data.EmployeeStore
 import com.kvelidelivery.app.data.SlotMode
 import com.kvelidelivery.app.ui.theme.PrimaryBlue
@@ -53,7 +59,18 @@ fun DriverSelectScreen(
     onSaveEmployeeBase: (() -> Unit)? = null,
     onImportEmployeeBase: (() -> Unit)? = null,
     onViewEmployeeBase: (() -> List<EmployeeStore.EmployeeRecord>)? = null,
-    onDismissBaseMessage: (() -> Unit)? = null
+    onDismissBaseMessage: (() -> Unit)? = null,
+    slotStatuses: List<CloudApi.DriverSlot> = emptyList(),
+    driverSelectionError: String? = null,
+    onDismissDriverSelectionError: () -> Unit = {},
+    driverSelectionLoading: Boolean = false,
+    loadingDriverNumber: Int? = null,
+    cloudStatus: String? = null,
+    sharedBoardEnabled: Boolean = true,
+    developerInvisibleEnabled: Boolean = false,
+    onSharedBoardEnabledChange: (Boolean) -> Unit = {},
+    allowOperationalActions: Boolean = true,
+    onDeveloperMode: (() -> Unit)? = null
 ) {
     var showBaseDialog by remember { mutableStateOf(false) }
 
@@ -199,7 +216,79 @@ fun DriverSelectScreen(
                 }
             }
 
-            Spacer(Modifier.height(20.dp))
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.62f),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text("Общий список", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            if (sharedBoardEnabled) "Список синхронизируется" else "Только список этого устройства",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = sharedBoardEnabled,
+                        onCheckedChange = onSharedBoardEnabledChange
+                    )
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+
+            if (cloudStatus != null) {
+                val connecting = cloudStatus.contains("подключаемся", ignoreCase = true) ||
+                    cloudStatus.contains("загружаем", ignoreCase = true)
+                val connected = cloudStatus.contains("подключено", ignoreCase = true) ||
+                    cloudStatus.contains("синхронизация", ignoreCase = true) ||
+                    cloudStatus.contains("подключено к базе", ignoreCase = true)
+                val waitingForSlot = cloudStatus.contains("выберите свободное", ignoreCase = true)
+                val localBoardMode = cloudStatus.contains("локальный список", ignoreCase = true) ||
+                    cloudStatus.contains("локальный список", ignoreCase = true)
+                val statusTitle = when {
+                    connecting -> "Подключаемся"
+                    connected -> "Подключено"
+                    else -> "Нет подключения"
+                }
+                val statusSubtitle = when {
+                    connecting -> "Загружаем актуальный общий список"
+                    connected && localBoardMode && cloudStatus.contains("выберите водителя", ignoreCase = true) -> "Выберите водителя · локальный список"
+                    connected && localBoardMode -> "локальный список"
+                    connected && waitingForSlot -> "Выберите свободное рабочее место"
+                    connected -> "Общий список синхронизируется"
+                    localBoardMode -> "локальный список хранится на устройстве"
+                    else -> "Изменения будут отправлены при восстановлении связи"
+                }
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(statusTitle, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+                        Text(statusSubtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+            }
+            TimedMessage(
+                message = driverSelectionError,
+                tone = if (driverSelectionError?.contains("автоматически закрыта", ignoreCase = true) == true) {
+                    MessageTone.Success
+                } else MessageTone.Error,
+                modifier = Modifier.padding(bottom = 10.dp),
+                onDismiss = onDismissDriverSelectionError
+            )
+            Spacer(Modifier.height(8.dp))
 
             Text(
                 "Кто сегодня за рулем?",
@@ -209,10 +298,25 @@ fun DriverSelectScreen(
             )
 
             Driver.entries.forEach { driver ->
-                DriverCard(driver = driver, onClick = { onSelect(driver) })
+                val status = slotStatuses.firstOrNull { it.number == driver.number }
+                DriverCard(
+                    driver = driver,
+                    status = status,
+                    onClick = { onSelect(driver) },
+                    enabled = !driverSelectionLoading && (developerInvisibleEnabled || status == null || !status.occupied || status.isMine),
+                    isLoading = driverSelectionLoading && loadingDriverNumber == driver.number,
+                    sharedBoardEnabled = sharedBoardEnabled,
+                    developerInvisibleEnabled = developerInvisibleEnabled
+                )
                 Spacer(Modifier.height(10.dp))
             }
-
+            TimedMessage(
+                message = if (!developerInvisibleEnabled && slotStatuses.size == 3 && slotStatuses.all { it.occupied && !it.isMine }) {
+                    "Все рабочие места заняты. Доступ будет, когда кто-то завершит развоз или место освободит разработчик."
+                } else null,
+                tone = MessageTone.Warning,
+                autoDismiss = false
+            )
             if (onSaveEmployeeBase != null || onImportEmployeeBase != null || onViewEmployeeBase != null) {
                 Spacer(Modifier.height(16.dp))
                 Text(
@@ -260,35 +364,23 @@ fun DriverSelectScreen(
                         }
                     }
                 }
-                if (baseMessage != null) {
-                    Spacer(Modifier.height(10.dp))
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = PrimaryBlue.copy(alpha = 0.1f)
-                        )
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                baseMessage,
-                                style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.weight(1f)
-                            )
-                            if (onDismissBaseMessage != null) {
-                                TextButton(onClick = onDismissBaseMessage) {
-                                    Text("OK")
-                                }
-                            }
-                        }
-                    }
+                TimedMessage(
+                    message = baseMessage,
+                    tone = messageToneForText(baseMessage),
+                    modifier = Modifier.padding(top = 10.dp),
+                    onDismiss = { onDismissBaseMessage?.invoke() }
+                )
+            }
+
+            if (onDeveloperMode != null) {
+                TextButton(onClick = onDeveloperMode, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Rounded.AdminPanelSettings, null, modifier = Modifier.size(17.dp))
+                    Spacer(Modifier.width(7.dp))
+                    Text("Режим разработчика")
                 }
             }
+
+
 
             Spacer(Modifier.height(24.dp))
         }
@@ -371,10 +463,25 @@ fun DriverSelectScreen(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DriverCard(driver: Driver, onClick: () -> Unit) {
+private fun DriverCard(
+    driver: Driver,
+    status: CloudApi.DriverSlot? = null,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    isLoading: Boolean = false,
+    sharedBoardEnabled: Boolean = true,
+    developerInvisibleEnabled: Boolean = false
+) {
     Card(
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth().animateContentSize(),
+        enabled = enabled,
+        modifier = Modifier.fillMaxWidth().then(
+            if (sharedBoardEnabled) {
+                Modifier.animateContentSize(tween(360, easing = FastOutSlowInEasing))
+            } else {
+                Modifier.animateContentSize()
+            }
+        ),
         shape = RoundedCornerShape(22.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
@@ -414,18 +521,50 @@ private fun DriverCard(driver: Driver, onClick: () -> Unit) {
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                if (isLoading) {
+                    Text(
+                        "Подключаемся к общему списку…",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                } else if (status?.occupied == true) {
+                    Text(
+                        when {
+                            developerInvisibleEnabled -> "Занят · доступен инвиз"
+                            status.isMine -> "Занят вами"
+                            else -> "Занят · ${status.displayName ?: "другой водитель"}"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (developerInvisibleEnabled) MaterialTheme.colorScheme.primary
+                            else if (status.isMine) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    status.deviceModel?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                } else if (status != null) {
+                    Text("Свободен", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+                }
             }
             Surface(
                 shape = CircleShape,
-                color = PrimaryBlue.copy(alpha = 0.09f)
+                color = if (status?.occupied == true && !status.isMine) MaterialTheme.colorScheme.errorContainer else PrimaryBlue.copy(alpha = 0.09f)
             ) {
-                Text(
-                    text = driver.number.toString(),
-                    color = PrimaryBlue,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 15.sp,
-                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp)
-                )
+                Box(modifier = Modifier.size(42.dp), contentAlignment = Alignment.Center) {
+                    if (isLoading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(21.dp),
+                            strokeWidth = 2.dp,
+                            color = PrimaryBlue
+                        )
+                    } else {
+                        Text(
+                            text = driver.number.toString(),
+                            color = if (status?.occupied == true && !status.isMine) MaterialTheme.colorScheme.error else PrimaryBlue,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp
+                        )
+                    }
+                }
             }
         }
     }

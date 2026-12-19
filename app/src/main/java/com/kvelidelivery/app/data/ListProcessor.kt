@@ -1,7 +1,7 @@
 package com.kvelidelivery.app.data
 
-import java.time.LocalDateTime
 import java.time.DayOfWeek
+import com.kvelidelivery.app.cloud.BusinessDayClock
 import java.util.UUID
 import kotlin.math.max
 
@@ -47,6 +47,14 @@ object ListProcessor {
         return index
     }
 
+    private val MANAGER_NAME_KEYS = setOf("даша", "дарья", "артур", "лия", "лиа")
+
+    private fun managerRoleForName(name: String?): String? {
+        if (name.isNullOrBlank()) return null
+        val tokens = normalize(name).split(Regex("[^\\p{L}\\p{N}]+"))
+        return if (tokens.any { it in MANAGER_NAME_KEYS }) "мен" else null
+    }
+
     private val SLOT_ORDER = listOf("22:00", "23:00", "00:00", "01:00")
 
     fun getTimeSlots(mode: SlotMode = SlotMode.AUTO): List<String> {
@@ -54,7 +62,7 @@ object ListProcessor {
             SlotMode.UNTIL_01 -> listOf("22:00", "23:00", "00:00", "01:00")
             SlotMode.UNTIL_23 -> listOf("22:00", "23:00")
             SlotMode.AUTO -> {
-                val weekday = LocalDateTime.now().dayOfWeek
+                val weekday = BusinessDayClock.current().dayOfWeek
                 if (weekday == DayOfWeek.FRIDAY || weekday == DayOfWeek.SATURDAY) {
                     listOf("22:00", "23:00", "00:00", "01:00")
                 } else {
@@ -443,7 +451,10 @@ object ListProcessor {
             "вип" to "офф",
             "барменчики" to "бар",
             "бармен" to "бар",
-            "бар" to "бар"
+            "бар" to "бар",
+            "менеджеры" to "мен",
+            "менеджер" to "мен",
+            "мен" to "мен"
         )
 
         val timePatterns = listOf(
@@ -523,7 +534,7 @@ object ListProcessor {
                 pendingPersonName = null
                 currentSenderPersonIds.clear()
                 var line2 = line.replace(
-                    Regex("(?:клининг|развоз|раннер|ранеры|караоке|доставка|кухня|хостес|хостушки|хосты|хост|милашки|офики|официанты|официант|офницы|офники|офисы|офис|вип|барменчики|бармен|бар)\\s*:?\\s*", RegexOption.IGNORE_CASE),
+                    Regex("(?:клининг|развоз|раннер|ранеры|караоке|доставка|кухня|хостес|хостушки|хосты|хост|милашки|офики|официанты|официант|офницы|офники|офисы|офис|вип|барменчики|бармен|бар|менеджеры|менеджер|мен)\\s*:?\\s*", RegexOption.IGNORE_CASE),
                     " "
                 )
                 line2 = line2.replace(Regex("\\s+"), " ").trim()
@@ -577,7 +588,7 @@ object ListProcessor {
                 awaitingReplacementAddress = false
                 continue
             }
-            if (line.matches(Regex("^(\\d+\\s*(т|эт|этаж|терраса)|ранер|ранеры|клининг|развоз|кухня|хостес|хостушки|хосты|хост|милашки|барменчики|бармен|бар|караоке|доставка|офики|вип)\\s*:?\\s*$", RegexOption.IGNORE_CASE)) ||
+            if (line.matches(Regex("^(\\d+\\s*(т|эт|этаж|терраса)|ранер|ранеры|клининг|развоз|кухня|хостес|хостушки|хосты|хост|милашки|барменчики|бармен|бар|караоке|доставка|офики|вип|менеджеры|менеджер|мен)\\s*:?\\s*$", RegexOption.IGNORE_CASE)) ||
                 normalize(line).let { n ->
                     n in listOf("хост", "хосты", "хостес", "хостушки", "милашки") ||
                         (n.contains("хост") && n.length < 40 && !n.any { it.isDigit() })
@@ -595,13 +606,14 @@ object ListProcessor {
                     "бар" in n -> "бар"
                     "караоке" in n -> "кар"
                     "доставк" in n -> "дост"
-                    else -> "офф"
+                    "менедж" in n || "мен" in n -> "мен"
+                    else -> null
                 }
                 continue
             }
             run {
                 val mRole = Regex(
-                    """(?i)^(?:[А-Яа-яЁёA-Za-z][А-Яа-яЁёA-Za-z0-9_.]*)\s*:\s*(клининг|развоз|раннер|ранеры|караоке|доставка|кухня|хостес|хостушки|хосты|хост|милашки|офики|официанты|официант|офницы|офники|офисы|офис|вип|бар)\s*$"""
+                    """(?i)^(?:[А-Яа-яЁёA-Za-z][А-Яа-яЁёA-Za-z0-9_.]*)\s*:\s*(клининг|развоз|раннер|ранеры|караоке|доставка|кухня|хостес|хостушки|хосты|хост|милашки|офики|официанты|официант|офницы|офники|офисы|офис|вип|бар|менеджеры|менеджер|мен)\s*$"""
                 ).find(line.trim())
                 if (mRole != null) {
                     val rk = mRole.groupValues[1].lowercase().replace('ё', 'е')
@@ -614,7 +626,8 @@ object ListProcessor {
                         "бар" in rk -> "бар"
                         "караоке" in rk || rk == "кар" -> "кар"
                         "доставк" in rk -> "дост"
-                        else -> "офф"
+                        "менедж" in rk || "мен" in rk -> "мен"
+                        else -> null
                     }
                     line = ""
                 }
@@ -721,7 +734,7 @@ object ListProcessor {
                 val addrNorm = normalize(address)
                 if (addrNorm.length < 2) continue
                 if (addrNorm.matches(Regex("^(до\\s*)?\\d{1,2}(:\\d{2})?$"))) continue
-                if (addrNorm in listOf("клининг", "развоз", "кухня", "хостес", "хостушки", "хосты", "хост", "милашки", "бар", "караоке", "доставка", "ранеры", "ранер", "офики", "вип", "барменчики", "бармен", "терраса", "этаж")) continue
+                if (addrNorm in listOf("клининг", "развоз", "кухня", "хостес", "хостушки", "хосты", "хост", "милашки", "бар", "караоке", "доставка", "ранеры", "ранер", "офики", "вип", "барменчики", "бармен", "менеджеры", "менеджер", "мен", "терраса", "этаж")) continue
                 if (listOf("добрый вечер", "добрый день", "привет", "здравствуй", "как дела").any { it in addrNorm }) continue
                 if (listOf("добрый вечер", "добрый день", "привет").any { it in normalize(rawP) }) continue
 
@@ -951,7 +964,7 @@ object ListProcessor {
                             name = nm?.let(::capitalizeFirstLetter),
                             address = capitalizeFirstLetter(addressClean.ifBlank { address }),
                             district = district,
-                            role = currentRole ?: employeeStore?.findRoleByKnown(nm, addressClean) ?: "офф",
+                            role = managerRoleForName(nm) ?: currentRole ?: employeeStore?.findRoleByKnown(nm, addressClean),
                             timeGroup = timeGroup,
                             raw = if (i == 0) rawP else "$rawP #${i + 1}",
                             isDelivered = isOwnRide,
@@ -1015,6 +1028,14 @@ object ListProcessor {
             }
     }
 
+    private fun isReadyForRouting(person: Person): Boolean =
+        !person.name.isNullOrBlank() &&
+            person.address.isNotBlank() &&
+            !person.district.isNullOrBlank() &&
+            !person.role.isNullOrBlank() &&
+            person.timeGroup in SLOT_ORDER &&
+            (person.assignedDriver == null || Driver.entries.any { it.number == person.assignedDriver })
+
     fun buildStructuredOutput(
         people: List<Person>,
         selectedDriver: Driver,
@@ -1050,7 +1071,7 @@ object ListProcessor {
             val slotPeople = byTime[slot] ?: continue
             if (slotPeople.isEmpty()) continue
 
-            val groups = groupByDistrict(slotPeople.filter { it.district != null })
+            val groups = groupByDistrict(slotPeople.filter(::isReadyForRouting))
 
             val c2 = orderDriver2.sumOf { groups[it]?.size ?: 0 }
             val c3 = orderDriver3.sumOf { groups[it]?.size ?: 0 }
@@ -1065,9 +1086,11 @@ object ListProcessor {
             val driverSections = mutableListOf<DriverSection>()
 
             val forcedByDriver = slotPeople
-                .filter { it.assignedDriver != null }
+                .filter { it.assignedDriver != null && isReadyForRouting(it) }
                 .groupBy { it.assignedDriver!! }
-            val unassigned = slotPeople.filter { it.assignedDriver == null && it.district != null }
+            val unassigned = slotPeople.filter {
+                it.assignedDriver == null && isReadyForRouting(it)
+            }
             val unassignedGroups = groupByDistrict(unassigned)
 
             for (drv in driverOrder) {
@@ -1124,6 +1147,5 @@ object ListProcessor {
         return result
     }
 
-    fun getUndefined(people: List<Person>): List<Person> =
-        people.filter { it.district.isNullOrBlank() && it.assignedDriver == null }
+    fun getUndefined(people: List<Person>): List<Person> = people.filterNot(::isReadyForRouting)
 }

@@ -1,11 +1,6 @@
 package com.kvelidelivery.app.ui.screens
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -35,9 +30,11 @@ fun InputScreen(
     timeSlots: List<String>,
     inputText: String,
     errorMessage: String?,
+    onDismissErrorMessage: () -> Unit = {},
     onInputChange: (String) -> Unit,
     onProcess: () -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    isCorrectingSource: Boolean = false
 ) {
     val clipboard = LocalClipboardManager.current
     Scaffold(
@@ -46,7 +43,7 @@ fun InputScreen(
             TopAppBar(
                 title = {
                     Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                        Text("Новый развоз", fontWeight = FontWeight.Bold)
+                        Text(if (isCorrectingSource) "Исправление списка" else "Новый развоз", fontWeight = FontWeight.Bold)
                         Text(todayDate, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 },
@@ -68,7 +65,7 @@ fun InputScreen(
                 ) {
                     Icon(Icons.Rounded.Route, null)
                     Spacer(Modifier.width(9.dp))
-                    Text("Сформировать развоз", fontWeight = FontWeight.Bold)
+                    Text(if (isCorrectingSource) "Заменить общий список" else "Сформировать развоз", fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -120,17 +117,11 @@ fun InputScreen(
                 )
             )
 
-            AnimatedVisibility(
-                visible = errorMessage != null,
-                enter = fadeIn() + expandVertically(),
-                exit = fadeOut() + shrinkVertically()
-            ) {
-                errorMessage?.let { message ->
-                    Surface(color = MaterialTheme.colorScheme.errorContainer, shape = RoundedCornerShape(14.dp)) {
-                        Text(message, modifier = Modifier.padding(13.dp), color = MaterialTheme.colorScheme.onErrorContainer, style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-            }
+            TimedMessage(
+                message = errorMessage,
+                tone = MessageTone.Error,
+                onDismiss = onDismissErrorMessage
+            )
 
             OutlinedButton(
                 onClick = { clipboard.getText()?.let { onInputChange(it.text) } },

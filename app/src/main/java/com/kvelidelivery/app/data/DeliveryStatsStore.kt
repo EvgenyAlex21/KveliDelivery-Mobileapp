@@ -6,6 +6,7 @@ import org.json.JSONObject
 import java.security.MessageDigest
 import java.time.Instant
 import java.time.LocalDate
+import com.kvelidelivery.app.cloud.BusinessDayClock
 import java.time.ZoneId
 import java.util.Locale
 
@@ -31,7 +32,10 @@ class DeliveryStatsStore(context: Context) {
         val unassigned: Int,
         val unknownDistrict: Int,
         val unknownRole: Int,
-        val checkedPeople: Int
+        val checkedPeople: Int,
+        val sharedBoardRecord: Boolean = false,
+        val supersededAt: Long = 0L,
+        val updatedAt: Long = 0L
     )
 
     data class Analytics(
@@ -60,16 +64,42 @@ class DeliveryStatsStore(context: Context) {
     }
 
     @Synchronized
-    fun recordProcessedList(input: String, people: List<Person>, structured: List<TimeSlotGroup>) {
+    fun recordProcessedList(
+        input: String,
+        people: List<Person>,
+        structured: List<TimeSlotGroup>,
+        sharedBoard: Boolean = false
+    ) {
         val digest = digestFor(input) ?: return
+        val now = System.currentTimeMillis()
         val history = readHistory().toMutableList()
-        val existingIndex = history.indexOfFirst { it.hash == digest }
-        if (existingIndex >= 0) {
-            val originalTimestamp = history[existingIndex].createdAt
-            history[existingIndex] = buildRecord(digest, originalTimestamp, people, structured)
-        } else {
-            history += buildRecord(digest, System.currentTimeMillis(), people, structured)
+        val existingIndex = history.indexOfFirst {
+            it.hash == digest && it.sharedBoardRecord == sharedBoard
         }
+        if (existingIndex >= 0) {
+            val previous = history[existingIndex]
+            history[existingIndex] = buildRecord(digest, previous.createdAt, people, structured).copy(
+                sharedBoardRecord = sharedBoard,
+                supersededAt = 0L,
+                updatedAt = now
+            )
+        } else {
+            history += buildRecord(digest, now, people, structured).copy(
+                sharedBoardRecord = sharedBoard,
+                updatedAt = now
+            )
+        }
+        prefs.edit().putString(KEY_HISTORY, encode(history)).apply()
+    }
+
+    @Synchronized
+    fun supersedeProcessedList(input: String) {
+        val digest = digestFor(input) ?: return
+        val now = System.currentTimeMillis()
+        val history = readHistory().toMutableList()
+        val index = history.indexOfFirst { it.hash == digest && it.sharedBoardRecord }
+        if (index < 0) return
+        history[index] = history[index].copy(supersededAt = now, updatedAt = now)
         prefs.edit().putString(KEY_HISTORY, encode(history)).apply()
     }
 
@@ -108,16 +138,21 @@ class DeliveryStatsStore(context: Context) {
     }
 
     private fun digestFor(input: String): String? {
-        val today = LocalDate.now()
+        val today = BusinessDayClock.current()
         val source = normalizeInput(input)
         if (source.isBlank()) return null
         return sha256("$source|$today")
     }
 
     @Synchronized
-    fun analytics(startInclusiveMillis: Long? = null, endExclusiveMillis: Long? = null): Analytics {
+    fun analytics(
+        startInclusiveMillis: Long? = null,
+        endExclusiveMillis: Long? = null,
+        sharedBoard: Boolean = true
+    ): Analytics {
         val records = readHistory().filter { record ->
-            (startInclusiveMillis == null || record.createdAt >= startInclusiveMillis) &&
+            record.sharedBoardRecord == sharedBoard && record.supersededAt == 0L &&
+                (startInclusiveMillis == null || record.createdAt >= startInclusiveMillis) &&
                 (endExclusiveMillis == null || record.createdAt < endExclusiveMillis)
         }
 
@@ -129,7 +164,7 @@ class DeliveryStatsStore(context: Context) {
         val districts = mergeCounts(records.map { it.districts })
         val timeSlots = mergeCounts(records.map { it.timeSlots })
         val roles = mergeCounts(records.map { it.roles })
-        val days = records.groupBy { Instant.ofEpochMilli(it.createdAt).atZone(ZoneId.systemDefault()).toLocalDate() }
+        val days = records.groupBy { Instant.ofEpochMilli(it.createdAt).atZone(ZoneId.of("Europe/Moscow")).toLocalDate() }
             .toSortedMap()
         val daily = days.map { (date, dayRecords) ->
             DailyPoint(date, dayRecords.size, dayRecords.sumOf { it.people })
@@ -158,7 +193,49 @@ class DeliveryStatsStore(context: Context) {
         )
     }
 
-    fun summary(): Analytics = analytics()
+    @Synchronized
+    fun exportSyncJson(): JSONArray = JSONArray(encode(readHistory().filter { it.sharedBoardRecord }))
+
+    @Synchronized
+    fun mergeSyncJson(remote: JSONArray) {
+        val merged = linkedMapOf<String, Record>()
+        readHistory().forEach { merged[recordKey(it)] = it }
+        for (i in 0 until remote.length()) {
+            val row = remote.optJSONObject(i) ?: continue
+            val hash = row.optString("hash")
+            if (hash.isBlank()) continue
+            val total = row.optInt("people")
+            val incoming = Record(
+                hash = hash,
+                createdAt = row.optLong("createdAt"),
+                people = total,
+                driver1 = row.optInt("driver1"),
+                driver2 = row.optInt("driver2"),
+                driver3 = row.optInt("driver3"),
+                districts = readCountMap(row.optJSONObject("districts")),
+                timeSlots = readCountMap(row.optJSONObject("timeSlots")),
+                roles = readCountMap(row.optJSONObject("roles")),
+                unassigned = row.optInt("unassigned", (total - row.optInt("driver1") - row.optInt("driver2") - row.optInt("driver3")).coerceAtLeast(0)),
+                unknownDistrict = row.optInt("unknownDistrict"),
+                unknownRole = row.optInt("unknownRole"),
+                checkedPeople = row.optInt("checkedPeople"),
+                sharedBoardRecord = row.optBoolean("sharedBoardRecord", false),
+                supersededAt = row.optLong("supersededAt", 0L),
+                updatedAt = row.optLong("updatedAt", row.optLong("createdAt"))
+            )
+            if (!incoming.sharedBoardRecord) continue
+            val key = recordKey(incoming)
+            val previous = merged[key]
+            if (previous == null || incoming.updatedAt > previous.updatedAt) {
+                merged[key] = incoming
+            }
+        }
+        prefs.edit().putString(KEY_HISTORY, encode(merged.values.sortedBy { it.createdAt })).apply()
+    }
+
+    fun summary(sharedBoard: Boolean = true): Analytics = analytics(sharedBoard = sharedBoard)
+
+    private fun recordKey(record: Record): String = "${record.hash}|${if (record.sharedBoardRecord) "shared" else "personal"}"
 
     private fun readHistory(): List<Record> {
         val json = try {
@@ -186,7 +263,10 @@ class DeliveryStatsStore(context: Context) {
                 unassigned = row.optInt("unassigned", (total - d1 - d2 - d3).coerceAtLeast(0)),
                 unknownDistrict = row.optInt("unknownDistrict"),
                 unknownRole = row.optInt("unknownRole"),
-                checkedPeople = row.optInt("checkedPeople")
+                checkedPeople = row.optInt("checkedPeople"),
+                sharedBoardRecord = if (row.has("sharedBoardRecord")) row.optBoolean("sharedBoardRecord") else true,
+                supersededAt = row.optLong("supersededAt", 0L),
+                updatedAt = row.optLong("updatedAt", row.optLong("createdAt"))
             )
         }
         return result
@@ -209,6 +289,9 @@ class DeliveryStatsStore(context: Context) {
                 put("unknownDistrict", record.unknownDistrict)
                 put("unknownRole", record.unknownRole)
                 put("checkedPeople", record.checkedPeople)
+                put("sharedBoardRecord", record.sharedBoardRecord)
+                put("supersededAt", record.supersededAt)
+                put("updatedAt", record.updatedAt.takeIf { it > 0L } ?: record.createdAt)
             })
         }
         return array.toString()

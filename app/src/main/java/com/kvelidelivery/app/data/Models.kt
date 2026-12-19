@@ -10,7 +10,8 @@ data class Person(
     var raw: String,
     var isDelivered: Boolean = false,
     var assignedDriver: Int? = null, 
-    var orderIndex: Int = 0
+    var orderIndex: Int = 0,
+    val syncUpdatedAt: Long = System.currentTimeMillis()
 )
 
 enum class Driver(val number: Int, val title: String, val districts: List<String>, val description: String) {

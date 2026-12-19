@@ -92,15 +92,12 @@ fun UpdateDialog(
                     textAlign = TextAlign.Center
                 )
 
-                if (error != null) {
-                    Spacer(Modifier.height(10.dp))
-                    Text(
-                        error,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                        textAlign = TextAlign.Center
-                    )
-                }
+                TimedMessage(
+                    message = error,
+                    tone = MessageTone.Error,
+                    modifier = Modifier.padding(top = 10.dp),
+                    onDismiss = onDismissError
+                )
 
                 if (downloading) {
                     Spacer(Modifier.height(16.dp))
