@@ -43,7 +43,7 @@ fun LiveMapScreen(
                     put("lat", item.latitude)
                     put("lon", item.longitude)
                     put("accuracy", (item.accuracyM ?: 0.0))
-                    put("updated", item.recordedAt)
+                    put("updated", item.recordedAt.take(16).replace('T', ' '))
                 })
             }
         }.toString()

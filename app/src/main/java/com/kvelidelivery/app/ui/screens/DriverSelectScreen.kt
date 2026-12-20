@@ -228,7 +228,7 @@ fun DriverSelectScreen(
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text("Общий список", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                         Text(
-                            if (sharedBoardEnabled) "Список синхронизируется" else "Только список этого устройства",
+                            if (sharedBoardEnabled) "Список синхронизируется" else "Список этого устройства",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -244,9 +244,12 @@ fun DriverSelectScreen(
             if (cloudStatus != null) {
                 val connecting = cloudStatus.contains("подключаемся", ignoreCase = true) ||
                     cloudStatus.contains("загружаем", ignoreCase = true)
+                val developerConnected = cloudStatus.contains("инвиз разработчика", ignoreCase = true) &&
+                    !cloudStatus.contains("нет связи", ignoreCase = true) &&
+                    !cloudStatus.contains("нет соединения", ignoreCase = true)
                 val connected = cloudStatus.contains("подключено", ignoreCase = true) ||
                     cloudStatus.contains("синхронизация", ignoreCase = true) ||
-                    cloudStatus.contains("подключено к базе", ignoreCase = true)
+                    cloudStatus.contains("подключено к базе", ignoreCase = true) || developerConnected
                 val waitingForSlot = cloudStatus.contains("выберите свободное", ignoreCase = true)
                 val localBoardMode = cloudStatus.contains("локальный список", ignoreCase = true) ||
                     cloudStatus.contains("локальный список", ignoreCase = true)
@@ -257,6 +260,7 @@ fun DriverSelectScreen(
                 }
                 val statusSubtitle = when {
                     connecting -> "Загружаем актуальный общий список"
+                    connected && developerConnected -> "Общий список · режим разработчика"
                     connected && localBoardMode && cloudStatus.contains("выберите водителя", ignoreCase = true) -> "Выберите водителя · локальный список"
                     connected && localBoardMode -> "локальный список"
                     connected && waitingForSlot -> "Выберите свободное рабочее место"
@@ -320,7 +324,7 @@ fun DriverSelectScreen(
             if (onSaveEmployeeBase != null || onImportEmployeeBase != null || onViewEmployeeBase != null) {
                 Spacer(Modifier.height(16.dp))
                 Text(
-                    "База сотрудников ($employeeBaseCount записей)",
+                    "${if (sharedBoardEnabled) "Общая" else "Локальная"} база сотрудников ($employeeBaseCount записей)",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.padding(bottom = 10.dp)
@@ -408,7 +412,7 @@ fun DriverSelectScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            "База сотрудников (${records.size})",
+                            "${if (sharedBoardEnabled) "Общая" else "Локальная"} база сотрудников (${records.size})",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.weight(1f)

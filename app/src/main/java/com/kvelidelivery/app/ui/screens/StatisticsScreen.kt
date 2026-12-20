@@ -79,7 +79,7 @@ fun StatisticsScreen(
     }
     val startMillis = range?.first?.atStartOfDay(BusinessDayClock.zoneId)?.toInstant()?.toEpochMilli()
     val endExclusiveMillis = range?.second?.plusDays(1)?.atStartOfDay(BusinessDayClock.zoneId)?.toInstant()?.toEpochMilli()
-    val analytics = remember(startMillis, endExclusiveMillis, dataRevision) {
+    val analytics = remember(startMillis, endExclusiveMillis, scopeLabel, dataRevision) {
         loadAnalytics(startMillis, endExclusiveMillis)
     }
     val dateFormatter = remember { DateTimeFormatter.ofPattern("dd.MM.yyyy", Locale("ru")) }

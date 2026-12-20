@@ -150,8 +150,10 @@ class DeliveryStatsStore(context: Context) {
         endExclusiveMillis: Long? = null,
         sharedBoard: Boolean = true
     ): Analytics {
+        val sharedResetAt = prefs.getLong(KEY_SHARED_RESET_AT, 0L)
         val records = readHistory().filter { record ->
             record.sharedBoardRecord == sharedBoard && record.supersededAt == 0L &&
+                (!sharedBoard || sharedResetAt <= 0L || record.updatedAt > sharedResetAt) &&
                 (startInclusiveMillis == null || record.createdAt >= startInclusiveMillis) &&
                 (endExclusiveMillis == null || record.createdAt < endExclusiveMillis)
         }
@@ -194,16 +196,41 @@ class DeliveryStatsStore(context: Context) {
     }
 
     @Synchronized
-    fun exportSyncJson(): JSONArray = JSONArray(encode(readHistory().filter { it.sharedBoardRecord }))
+    fun exportSyncJson(): JSONArray = JSONArray().apply {
+        val resetAt = prefs.getLong(KEY_SHARED_RESET_AT, 0L)
+        if (resetAt > 0L) {
+            put(JSONObject().apply {
+                put("hash", SYNC_RESET_HASH)
+                put("_adminResetAt", resetAt)
+                put("createdAt", resetAt)
+                put("updatedAt", resetAt)
+                put("sharedBoardRecord", true)
+            })
+        }
+        readHistory().filter { it.sharedBoardRecord && (resetAt <= 0L || it.updatedAt > resetAt) }
+            .forEach { record ->
+                val encodedRecord = JSONArray(encode(listOf(record))).optJSONObject(0)
+                if (encodedRecord != null) put(encodedRecord)
+            }
+    }
 
     @Synchronized
     fun mergeSyncJson(remote: JSONArray) {
+        val remoteResetAt = (0 until remote.length()).mapNotNull { index ->
+            remote.optJSONObject(index)?.takeIf { it.optString("hash") == SYNC_RESET_HASH }
+                ?.optLong("_adminResetAt")
+        }.maxOrNull() ?: 0L
+        val resetAt = maxOf(prefs.getLong(KEY_SHARED_RESET_AT, 0L), remoteResetAt)
+        if (resetAt > prefs.getLong(KEY_SHARED_RESET_AT, 0L)) {
+            prefs.edit().putLong(KEY_SHARED_RESET_AT, resetAt).apply()
+        }
         val merged = linkedMapOf<String, Record>()
-        readHistory().forEach { merged[recordKey(it)] = it }
+        readHistory().filter { !it.sharedBoardRecord || resetAt <= 0L || it.updatedAt > resetAt }
+            .forEach { merged[recordKey(it)] = it }
         for (i in 0 until remote.length()) {
             val row = remote.optJSONObject(i) ?: continue
             val hash = row.optString("hash")
-            if (hash.isBlank()) continue
+            if (hash == SYNC_RESET_HASH || hash.isBlank()) continue
             val total = row.optInt("people")
             val incoming = Record(
                 hash = hash,
@@ -223,14 +250,21 @@ class DeliveryStatsStore(context: Context) {
                 supersededAt = row.optLong("supersededAt", 0L),
                 updatedAt = row.optLong("updatedAt", row.optLong("createdAt"))
             )
-            if (!incoming.sharedBoardRecord) continue
+            if (!incoming.sharedBoardRecord || (resetAt > 0L && incoming.updatedAt <= resetAt)) continue
             val key = recordKey(incoming)
             val previous = merged[key]
-            if (previous == null || incoming.updatedAt > previous.updatedAt) {
-                merged[key] = incoming
-            }
+            if (previous == null || incoming.updatedAt > previous.updatedAt) merged[key] = incoming
         }
         prefs.edit().putString(KEY_HISTORY, encode(merged.values.sortedBy { it.createdAt })).apply()
+    }
+
+    @Synchronized
+    fun applySharedResetMarker(resetAt: Long) {
+        if (resetAt <= 0L) return
+        val effectiveResetAt = maxOf(prefs.getLong(KEY_SHARED_RESET_AT, 0L), resetAt)
+        prefs.edit().putLong(KEY_SHARED_RESET_AT, effectiveResetAt).apply()
+        val retained = readHistory().filter { !it.sharedBoardRecord || it.updatedAt > effectiveResetAt }
+        prefs.edit().putString(KEY_HISTORY, encode(retained)).apply()
     }
 
     fun summary(sharedBoard: Boolean = true): Analytics = analytics(sharedBoard = sharedBoard)
@@ -246,6 +280,7 @@ class DeliveryStatsStore(context: Context) {
         val result = mutableListOf<Record>()
         for (i in 0 until json.length()) {
             val row = json.optJSONObject(i) ?: continue
+            if (row.optString("hash") == SYNC_RESET_HASH) continue
             val total = row.optInt("people")
             val d1 = row.optInt("driver1")
             val d2 = row.optInt("driver2")
@@ -335,5 +370,7 @@ class DeliveryStatsStore(context: Context) {
 
     companion object {
         private const val KEY_HISTORY = "unique_list_history"
+        private const val KEY_SHARED_RESET_AT = "shared_admin_reset_at"
+        private const val SYNC_RESET_HASH = "__kveli_admin_reset__"
     }
 }

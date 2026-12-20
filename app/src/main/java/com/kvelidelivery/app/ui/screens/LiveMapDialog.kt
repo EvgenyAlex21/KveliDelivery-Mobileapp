@@ -298,7 +298,7 @@ fun LiveMapDialog(
                                             location == null && slot?.occupied == true -> "Ожидаем GPS · проверьте разрешение на устройстве"
                                             location == null -> "Нет активного местоположения"
                                             location.accuracyM != null && location.accuracyM > 100.0 -> "Местоположение получено · точность ${location.accuracyM.toInt()} м"
-                                            else -> "Местоположение обновлено · ${location.recordedAt.take(19).replace('T', ' ')}"
+                                            else -> "Местоположение обновлено · ${location.recordedAt.take(16).replace('T', ' ')}"
                                         },
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,

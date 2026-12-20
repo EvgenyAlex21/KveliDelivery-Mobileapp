@@ -2,6 +2,7 @@ package com.kvelidelivery.app.ui
 
 import android.app.Application
 import android.content.ContentValues
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -76,12 +77,24 @@ sealed class Screen {
 class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     private val store = SessionStore(application)
-    private val employeeStore = EmployeeStore(application)
+    private val legacyEmployeeStore = EmployeeStore(application)
+    private val localEmployeeStore = EmployeeStore(application, "kveli_employee_base_local")
+    private val sharedEmployeeStore = EmployeeStore(application, "kveli_employee_base_shared")
+    private val employeeStore: EmployeeStore
+        get() = if (sharedBoardEnabled) sharedEmployeeStore else localEmployeeStore
     private val updateChecker = UpdateChecker(application)
     private val deliveryStatsStore = DeliveryStatsStore(application)
     private val deviceIdentity = DeviceIdentityStore(application)
     private val cloudApi = CloudApi(deviceIdentity)
     private var cloudLifecycleStarted = false
+    private var cloudLifecycleJob: kotlinx.coroutines.Job? = null
+    private var deviceAccessWatcherJob: kotlinx.coroutines.Job? = null
+    var deviceAccessDisabled by mutableStateOf(false)
+        private set
+    var deviceAccessNoticeDismissed by mutableStateOf(false)
+        private set
+
+    fun dismissDeviceAccessNotice() { deviceAccessNoticeDismissed = true }
     private var cloudRevisionByDocument = mutableMapOf<String, Long>()
     private var cloudBoardDirty = false
     private var cloudBoardMutationCounter = 0L
@@ -121,6 +134,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         private set
     var enrollmentError by mutableStateOf<String?>(null)
         private set
+    var driverDisplayNameDialogVisible by mutableStateOf(false)
+        private set
+    var driverDisplayNameLoading by mutableStateOf(false)
+        private set
+    var driverDisplayNameError by mutableStateOf<String?>(null)
+        private set
+    private var pendingDriverSelectionForDisplayName: Driver? = null
     var slotStatuses by mutableStateOf<List<CloudApi.DriverSlot>>(emptyList())
         private set
     var driverSelectionError by mutableStateOf<String?>(null)
@@ -246,8 +266,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
-        ListProcessor.employeeStore = employeeStore
-        employeeBaseCount = employeeStore.count()
+        migrateLegacyEmployeeBase()
+        refreshEmployeeStoreForMode()
         restoreSession()
         isCorrectingSharedList = store.isCorrectionMode()
         correctionPreviousInput = store.correctionPreviousSource()
@@ -262,12 +282,42 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             if (deviceIdentity.isEnrolled) {
                 cloudStatus = "Подключение к общей базе…"
                 startCloudLifecycle()
+                refreshSharedEmployeeBaseFromServer()
             } else {
                 showEnrollmentDialog = true
                 cloudStatus = "Требуется подключение устройства"
             }
         } else if (cloudApi.isConfigured) {
             cloudStatus = "локальный список · серверные рабочие места не используются"
+        }
+    }
+
+    private fun migrateLegacyEmployeeBase() {
+        val migrationPrefs = getApplication<Application>().getSharedPreferences(
+            "kveli_employee_base_split",
+            Context.MODE_PRIVATE
+        )
+        if (migrationPrefs.getBoolean("completed", false)) return
+        localEmployeeStore.mergeRecords(legacyEmployeeStore.loadAll())
+        migrationPrefs.edit().putBoolean("completed", true).apply()
+    }
+
+    private fun refreshEmployeeStoreForMode() {
+        ListProcessor.employeeStore = employeeStore
+        employeeBaseCount = employeeStore.count()
+    }
+
+    private fun refreshSharedEmployeeBaseFromServer() {
+        if (!sharedBoardEnabled || !cloudApi.isConfigured || !deviceIdentity.isEnrolled) return
+        val modeEpoch = sharedModeEpoch
+        viewModelScope.launch {
+            runCatching { cloudApi.pullSharedEmployees() }
+                .onSuccess { payload ->
+                    sharedEmployeeStore.mergeSyncJson(payload)
+                    if (sharedBoardEnabled && modeEpoch == sharedModeEpoch) {
+                        employeeBaseCount = sharedEmployeeStore.count()
+                    }
+                }
         }
     }
 
@@ -383,6 +433,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         driverSelectionError = null
         tripFinishInProgress = false
 
+        if (deviceIdentity.displayName.equals("x_evgenyalex_x", ignoreCase = true)) {
+            pendingDriverSelectionForDisplayName = driver
+            driverDisplayNameError = null
+            driverDisplayNameDialogVisible = true
+            return
+        }
+
         if (!sharedBoardEnabled) {
             val requestedMode = store.personalPlanningSlotMode(slotMode)
             val local = store.load()?.takeIf {
@@ -492,6 +549,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     cloudStatus = "Подключено · общий список синхронизирован"
                 }
             } catch (e: Exception) {
+                if (handleDeviceAuthorizationRevoked(e)) return@launch
                 if (!sharedBoardEnabled || selectionEpoch != sharedModeEpoch) {
                     if (deviceIdentity.leaseDriver == driver.number && !deviceIdentity.leaseToken.isNullOrBlank()) {
                         runCatching { cloudApi.releaseDriver(driver.number) }
@@ -583,6 +641,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 stopLocationSharing(clearRemoteLocation = false)
                 cloudStatus = "Инвиз разработчика · водитель №${driver.number}"
                 persist()
+                runCatching { syncSharedData() }
             } catch (e: Exception) {
                 if (sharedBoardEnabled && selectionEpoch == sharedModeEpoch) {
                     developerImpersonationActive = false
@@ -646,9 +705,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun startCorrectingSharedList() {
-        if (!sharedBoardEnabled || developerImpersonationActive ||
-            selectedDriver == null || deviceIdentity.leaseToken.isNullOrBlank() ||
-            deviceIdentity.leaseDriver != selectedDriver?.number) return
+        val developerMode = developerImpersonationActive
+        if (!sharedBoardEnabled || selectedDriver == null ||
+            (!developerMode && (deviceIdentity.leaseToken.isNullOrBlank() ||
+                deviceIdentity.leaseDriver != selectedDriver?.number))) return
         val source = inputText.trim()
         if (source.isNotBlank()) {
             openSharedSourceCorrection(source)
@@ -658,9 +718,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         driverSelectionLoading = true
         viewModelScope.launch {
             try {
-                val recovered = cloudApi.pullListSubmissions()
-                    .firstOrNull { it.status == "accepted" && !it.sourceText.isNullOrBlank() }
-                    ?.sourceText
+                val recovered = if (developerMode) {
+                    (cloudApi.developerPullDeliveryBoard().payload as? JSONObject)?.optString("sourceText")
+                } else {
+                    cloudApi.pullListSubmissions()
+                        .firstOrNull { it.status == "accepted" && !it.sourceText.isNullOrBlank() }
+                        ?.sourceText
+                }
                 if (recovered.isNullOrBlank()) {
                     errorMessage = "Исходный текст этого развоза не найден. Текущий список не изменен."
                 } else {
@@ -700,9 +764,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun processCorrectedSharedList(sourceText: String) {
         val driverNumber = selectedDriver?.number
-        if (!sharedBoardEnabled || developerImpersonationActive || driverNumber == null ||
-            deviceIdentity.leaseDriver != driverNumber || deviceIdentity.leaseToken.isNullOrBlank()) {
-            errorMessage = "Исправить общий список может только водитель с действующим рабочим местом."
+        if (!sharedBoardEnabled || driverNumber == null ||
+            (!developerImpersonationActive &&
+                (deviceIdentity.leaseDriver != driverNumber || deviceIdentity.leaseToken.isNullOrBlank()))) {
+            errorMessage = "Исправить общий список может только водитель с действующим рабочим местом или разработчик в режиме инвиза."
             currentScreen = Screen.InputList
             return
         }
@@ -732,14 +797,24 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     .put("sourceText", sourceText)
                     .put("peopleCount", correctedPeople.size)
                 val boardPayload = store.exportBoardJson(correctedPeople, sourceText, correctedMode)
-                val response = cloudApi.replaceOriginalList(
-                    driverNumber, sourcePayload, hash, expectedPreviousHash, boardPayload
-                )
+                val response = if (developerImpersonationActive) {
+                    cloudApi.developerReplaceOriginalList(
+                        driverNumber, sourcePayload, hash, expectedPreviousHash, boardPayload
+                    )
+                } else {
+                    cloudApi.replaceOriginalList(
+                        driverNumber, sourcePayload, hash, expectedPreviousHash, boardPayload
+                    )
+                }
                 if (!sharedBoardEnabled || correctionEpoch != sharedModeEpoch) return@launch
                 val status = response.optString("status")
                 if (status == "conflict") {
                     val latestBoard = response.optJSONObject("board_payload")
-                        ?: cloudApi.pullDeliveryBoardDocuments()["delivery_board"]?.payload as? JSONObject
+                        ?: if (developerImpersonationActive) {
+                            cloudApi.developerPullDeliveryBoard().payload as? JSONObject
+                        } else {
+                            cloudApi.pullDeliveryBoardDocuments()["delivery_board"]?.payload as? JSONObject
+                        }
                     if (latestBoard == null || !store.importBoardJson(latestBoard, driverNumber)) {
                         throw IllegalStateException("Общий список уже изменился на другом устройстве. Не удалось загрузить актуальную версию.")
                     }
@@ -765,7 +840,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 var authoritative = response.optJSONObject("board_payload")
                 if (authoritative == null) {
-                    authoritative = cloudApi.pullDeliveryBoardDocuments()["delivery_board"]?.payload as? JSONObject
+                    authoritative = if (developerImpersonationActive) {
+                        cloudApi.developerPullDeliveryBoard().payload as? JSONObject
+                    } else {
+                        cloudApi.pullDeliveryBoardDocuments()["delivery_board"]?.payload as? JSONObject
+                    }
                 }
                 val acceptedBoard = authoritative ?: boardPayload
                 if (!store.importBoardJson(acceptedBoard, driverNumber)) {
@@ -796,9 +875,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 currentScreen = Screen.Result
                 errorMessage = null
                 persist()
-                startLocationSharing()
-                scheduleCloudSharedSync()
-                cloudStatus = "Общий исходный список исправлен и опубликован для всех водителей"
+                if (developerImpersonationActive) {
+                    stopLocationSharing(clearRemoteLocation = false)
+                    runCatching { syncSharedData() }
+                } else {
+                    startLocationSharing()
+                    scheduleCloudSharedSync()
+                }
+                cloudStatus = if (developerImpersonationActive) {
+                    "Инвиз разработчика · общий список исправлен и опубликован для всех водителей"
+                } else {
+                    "Общий исходный список исправлен и опубликован для всех водителей"
+                }
             } catch (e: Exception) {
                 if (sharedBoardEnabled && correctionEpoch == sharedModeEpoch) {
                     errorMessage = e.message ?: "Не удалось исправить общий исходный список"
@@ -837,10 +925,43 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 showEnrollmentDialog = false
                 cloudStatus = "Устройство подключено · синхронизация…"
                 startCloudLifecycle()
+                refreshSharedEmployeeBaseFromServer()
             } catch (e: Exception) {
                 enrollmentError = e.message ?: "Не удалось подключить устройство"
             } finally {
                 enrollmentLoading = false
+            }
+        }
+    }
+
+    fun dismissDriverDisplayNameError() {
+        driverDisplayNameError = null
+    }
+
+    fun updateDriverDisplayName(value: String) {
+        if (driverDisplayNameLoading) return
+        val cleanName = value.trim()
+        if (cleanName.length !in 2..20 || cleanName.equals("x_evgenyalex_x", ignoreCase = true)) {
+            driverDisplayNameError = "Укажите имя с длиной 2-20 символов"
+            return
+        }
+        driverDisplayNameLoading = true
+        driverDisplayNameError = null
+        viewModelScope.launch {
+            try {
+                if (cloudApi.isConfigured && deviceIdentity.isEnrolled) {
+                    cloudApi.renameCurrentDevice(cleanName)
+                } else {
+                    deviceIdentity.displayName = cleanName
+                }
+                driverDisplayNameDialogVisible = false
+                val pendingDriver = pendingDriverSelectionForDisplayName
+                pendingDriverSelectionForDisplayName = null
+                if (pendingDriver != null) selectDriver(pendingDriver)
+            } catch (e: Exception) {
+                driverDisplayNameError = e.message ?: "Не удалось изменить имя устройства"
+            } finally {
+                driverDisplayNameLoading = false
             }
         }
     }
@@ -939,6 +1060,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     "На карте ${rows.size} активных водителей"
                 }
             } catch (e: Exception) {
+                if (handleDeviceAuthorizationRevoked(e)) return@launch
                 if (sharedBoardEnabled && requestEpoch == sharedModeEpoch) {
                     lastLocationPullAt = System.currentTimeMillis()
                     locationSharingStatus = "Не удалось обновить координаты: ${e.message ?: "нет связи"}"
@@ -949,14 +1071,101 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun hasDeviceAccessDisabled(error: Throwable): Boolean =
+        generateSequence(error) { it.cause }.filterIsInstance<CloudApi.CloudApiException>().any { it.deviceAccessDisabled }
+
+    private fun handleDeviceAccessDisabled(error: Throwable): Boolean {
+        if (!hasDeviceAccessDisabled(error)) return false
+        if (deviceAccessDisabled) return true
+        deviceAccessDisabled = true
+        deviceAccessNoticeDismissed = false
+        cloudLifecycleStarted = false
+        cloudLifecycleJob?.cancel()
+        cloudLifecycleJob = null
+        cloudSyncJob?.cancel()
+        cloudSharedSyncJob?.cancel()
+        stopLocationSharing(clearRemoteLocation = false)
+        selectedDriver = null
+        structured = emptyList()
+        undefinedPeople = emptyList()
+        slotStatuses = emptyList()
+        liveLocations = emptyList()
+        liveMapVisible = false
+        currentScreen = Screen.DriverSelect
+        showEnrollmentDialog = false
+        cloudStatus = "Доступ к команде временно отключен"
+        deviceAccessWatcherJob?.cancel()
+        deviceAccessWatcherJob = viewModelScope.launch {
+            while (deviceAccessDisabled && deviceIdentity.isEnrolled) {
+                delay(5_000L)
+                runCatching { cloudApi.isSharedBoardEnabled() }.onSuccess {
+                    deviceAccessDisabled = false
+                    deviceAccessNoticeDismissed = false
+                    cloudStatus = "Доступ восстановлен · подключение…"
+                    startCloudLifecycle()
+                }.onFailure { failure ->
+                    if (hasDeviceAuthorizationRevoked(failure)) {
+                        deviceAccessDisabled = false
+                        handleDeviceAuthorizationRevoked(failure)
+                    }
+                }
+            }
+        }
+        persist()
+        return true
+    }
+
+    private fun hasDeviceAuthorizationRevoked(error: Throwable): Boolean =
+        generateSequence(error) { it.cause }
+            .filterIsInstance<CloudApi.CloudApiException>()
+            .any { it.deviceAuthorizationRevoked }
+
+    private fun handleDeviceAuthorizationRevoked(error: Throwable): Boolean {
+        if (handleDeviceAccessDisabled(error)) return true
+        if (!hasDeviceAuthorizationRevoked(error)) return false
+
+        cloudLifecycleStarted = false
+        cloudLifecycleJob?.cancel()
+        cloudLifecycleJob = null
+        cloudSyncJob?.cancel()
+        cloudSharedSyncJob?.cancel()
+        stopLocationSharing(clearRemoteLocation = false)
+        deviceIdentity.clearEnrollment()
+        selectedDriver = null
+        structured = emptyList()
+        undefinedPeople = emptyList()
+        slotStatuses = emptyList()
+        liveLocations = emptyList()
+        liveMapVisible = false
+        locationSharingStatus = "Передача местоположения остановлена"
+        driverSelectionError = null
+        driverSelectionLoading = false
+        driverSelectionLoadingNumber = null
+        developerInvisibleEnabled = false
+        developerImpersonationActive = false
+        developerPanelVisible = false
+        developerLoginVisible = false
+        cloudBoardDirty = false
+        cloudRevisionByDocument.clear()
+        lastSyncedBoardPayload = null
+        lastBoardSyncAt = 0L
+        currentScreen = Screen.DriverSelect
+        enrollmentError = "Это устройство больше не подключено к команде. Введите имя и новый код приглашения."
+        showEnrollmentDialog = true
+        cloudStatus = "Требуется повторное подключение к команде"
+        persist()
+        return true
+    }
+
     private fun startCloudLifecycle() {
         if (!cloudApi.isConfigured || !deviceIdentity.isEnrolled || cloudLifecycleStarted) return
         cloudLifecycleStarted = true
-        viewModelScope.launch {
+        cloudLifecycleJob = viewModelScope.launch {
             var lastHeartbeatAt = 0L
             var lastSharedSyncAt = 0L
             var lastGroupSettingsAt = 0L
             var lastSlotsRefreshAt = 0L
+            var lastAdminSessionCheckAt = 0L
 
             if (sharedBoardEnabled) {
                 try {
@@ -968,6 +1177,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     val restoredDriver = selectedDriver
                     if (restoredDriver != null) {
                         resumeExistingDriver(restoredDriver)
+                        if (!deviceIdentity.isEnrolled) return@launch
                         if (selectedDriver != null && sharedBoardEnabled && currentScreen == Screen.Result) {
                             runCatching { syncSharedData() }
                             lastSharedSyncAt = System.currentTimeMillis()
@@ -977,6 +1187,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     lastSlotsRefreshAt = System.currentTimeMillis()
                     cloudStatus = if (hasActiveAccess) "Подключено · синхронизация активна" else "Подключено · выберите рабочее место"
                 } catch (e: Exception) {
+                    if (handleDeviceAuthorizationRevoked(e)) return@launch
                     cloudStatus = "Нет соединения с общей базой · ${e.message ?: "повторим подключение"}"
                 }
             } else {
@@ -989,7 +1200,21 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             var reconnectDelayMs = 3_000L
             while (true) {
                 delay(reconnectDelayMs)
+                if (!deviceIdentity.isEnrolled) {
+                    cloudLifecycleStarted = false
+                    return@launch
+                }
                 val now = System.currentTimeMillis()
+
+                if (!deviceIdentity.adminToken.isNullOrBlank() && now - lastAdminSessionCheckAt >= 15_000L) {
+                    lastAdminSessionCheckAt = now
+                    runCatching { cloudApi.developerAction("session_ping") }
+                }
+                if (deviceIdentity.adminToken.isNullOrBlank() &&
+                    (developerInvisibleEnabled || developerImpersonationActive || developerPanelVisible)) {
+                    handleDeveloperSessionRevoked()
+                    continue
+                }
 
                 if (!sharedBoardEnabled) {
                     if (LocationSharingService.isActive(getApplication())) stopLocationSharing(clearRemoteLocation = false)
@@ -1003,6 +1228,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 var hadFailure = false
                 var failureMessage: String? = null
                 var auxiliarySyncPending = false
+                var authorizationError: Throwable? = null
 
                 if (now - lastGroupSettingsAt >= 30_000L) {
                     val settingsResult = runCatching { cloudApi.isSharedBoardEnabled() }
@@ -1012,6 +1238,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         }
                         lastGroupSettingsAt = now
                     }.onFailure {
+                        if (hasDeviceAuthorizationRevoked(it)) authorizationError = it
                         hadFailure = true
                         failureMessage = it.message
                     }
@@ -1043,6 +1270,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                                 cloudStatus = "Рабочее место освобождено сервером"
                             }
                         }.onFailure {
+                            if (hasDeviceAuthorizationRevoked(it)) authorizationError = it
                             hadFailure = true
                             failureMessage = it.message
                         }
@@ -1053,6 +1281,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                             runCatching { syncDeliveryBoard(navigateAfterSync = false) }
                                 .onSuccess { lastBoardSyncAt = now }
                                 .onFailure {
+                                    if (hasDeviceAuthorizationRevoked(it)) authorizationError = it
                                     hadFailure = true
                                     failureMessage = it.message
                                 }
@@ -1061,6 +1290,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                             runCatching { syncSharedData() }
                                 .onSuccess { lastSharedSyncAt = now }
                                 .onFailure {
+                                    if (hasDeviceAuthorizationRevoked(it)) authorizationError = it
                                     lastSharedSyncAt = now
                                     auxiliarySyncPending = true
                                 }
@@ -1069,22 +1299,35 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                             runCatching { updateDriverSlots() }
                                 .onSuccess { lastSlotsRefreshAt = now }
                                 .onFailure {
+                                    if (hasDeviceAuthorizationRevoked(it)) authorizationError = it
                                     lastSlotsRefreshAt = now
                                     auxiliarySyncPending = true
                                 }
                         }
                     }
-                } else if (developerImpersonationActive && currentScreen == Screen.Result && now - lastBoardSyncAt >= 8_000L) {
-                    runCatching { syncDeliveryBoard(navigateAfterSync = false) }
-                        .onSuccess { lastBoardSyncAt = now }
-                        .onFailure {
-                            hadFailure = true
-                            failureMessage = it.message
-                        }
+                } else if (developerImpersonationActive && currentScreen == Screen.Result) {
+                    if (now - lastBoardSyncAt >= 8_000L) {
+                        runCatching { syncDeliveryBoard(navigateAfterSync = false) }
+                            .onSuccess { lastBoardSyncAt = now }
+                            .onFailure {
+                                if (hasDeviceAuthorizationRevoked(it)) authorizationError = it
+                                hadFailure = true
+                                failureMessage = it.message
+                            }
+                    }
+                    if (now - lastSharedSyncAt >= 120_000L) {
+                        runCatching { syncSharedData() }
+                            .onSuccess { lastSharedSyncAt = now }
+                            .onFailure {
+                                hadFailure = true
+                                failureMessage = it.message
+                            }
+                    }
                 } else if (now - lastSlotsRefreshAt >= 15_000L) {
                     runCatching { updateDriverSlots() }
                         .onSuccess { lastSlotsRefreshAt = now }
                         .onFailure {
+                            if (hasDeviceAuthorizationRevoked(it)) authorizationError = it
                             lastSlotsRefreshAt = now
                             auxiliarySyncPending = true
                         }
@@ -1098,9 +1341,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                             if (rows.isNotEmpty()) locationSharingStatus = "На карте ${rows.size} активных водителей"
                         }
                         .onFailure { error ->
+                            if (hasDeviceAuthorizationRevoked(error)) authorizationError = error
                             lastLocationPullAt = now
                             locationSharingStatus = "Координаты временно недоступны · ${error.message ?: "повторим запрос"}"
                         }
+                }
+
+                authorizationError?.let {
+                    if (handleDeviceAuthorizationRevoked(it)) return@launch
                 }
 
                 if (hadFailure) {
@@ -1153,6 +1401,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 stopLocationSharing(clearRemoteLocation = false)
             }
         } catch (e: Exception) {
+            if (handleDeviceAuthorizationRevoked(e)) return
             val stillOwnsLocalLease = deviceIdentity.leaseDriver == driver.number &&
                 !deviceIdentity.leaseToken.isNullOrBlank()
             val accessRevoked = e.message.orEmpty().contains("не авторизовано", ignoreCase = true) ||
@@ -1185,15 +1434,30 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             if (!sharedBoardEnabled || modeEpoch != sharedModeEpoch || !developerImpersonationActive) return@withLock
             val payload = document.payload as? JSONObject ?: return@withLock
             if (payload.optString("businessDay") != BusinessDayClock.current().toString()) return@withLock
-            lastSyncedBoardPayload = JSONObject(payload.toString())
-            val imported = store.importBoardJson(payload, driverNumber)
-            if (!sharedBoardEnabled || modeEpoch != sharedModeEpoch || !developerImpersonationActive) return@withLock
-            if (imported) {
-                cloudRevisionByDocument["delivery_board"] = document.revision
-                cloudBoardDirty = false
-                applyImportedBoard(navigate = navigateAfterSync, expectedModeEpoch = modeEpoch)
-                if (navigateAfterSync) currentScreen = Screen.Result
-                stopLocationSharing(clearRemoteLocation = false)
+
+            val knownRevision = cloudRevisionByDocument["delivery_board"]
+            val localUpdatedAt = store.lastUpdatedAt()
+            val remoteUpdatedAt = payload.optLong("updatedAt", 0L)
+            val isFirstSync = knownRevision == null
+            val preferRemote = preferServerBoard || store.preferServerBoardOnNextSync()
+
+            if (!preferRemote && (cloudBoardDirty ||
+                    (isFirstSync && store.load() != null && localUpdatedAt > remoteUpdatedAt + 500L))) {
+                cloudBoardDirty = true
+                pushDeliveryBoardLocked(navigateAfterApply = navigateAfterSync)
+            } else if (preferRemote || isFirstSync || document.revision > (knownRevision ?: 0L)) {
+                if (!sharedBoardEnabled || modeEpoch != sharedModeEpoch || !developerImpersonationActive) return@withLock
+                val imported = store.importBoardJson(payload, driverNumber)
+                if (!sharedBoardEnabled || modeEpoch != sharedModeEpoch || !developerImpersonationActive) return@withLock
+                if (imported) {
+                    lastSyncedBoardPayload = JSONObject(payload.toString())
+                    cloudRevisionByDocument["delivery_board"] = document.revision
+                    cloudBoardDirty = false
+                    store.setPreferServerBoardOnNextSync(false)
+                    applyImportedBoard(navigate = navigateAfterSync, expectedModeEpoch = modeEpoch)
+                    if (navigateAfterSync) currentScreen = Screen.Result
+                    stopLocationSharing(clearRemoteLocation = false)
+                }
             }
             return@withLock
         }
@@ -1566,8 +1830,24 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
     private suspend fun syncSharedData() = sharedSyncMutex.withLock {
-        if (!sharedBoardEnabled || tripFinishInProgress || developerImpersonationActive) return@withLock
+        if (!sharedBoardEnabled || (tripFinishInProgress && !developerImpersonationActive)) return@withLock
         val modeEpoch = sharedModeEpoch
+        if (developerImpersonationActive) {
+            val remote = cloudApi.developerPullSharedDocuments()
+            if (!sharedBoardEnabled || modeEpoch != sharedModeEpoch || !developerImpersonationActive) return@withLock
+            remote["employees"]?.payload?.let { (it as? JSONArray)?.let(employeeStore::mergeSyncJson) }
+            remote["stats"]?.payload?.let { (it as? JSONArray)?.let {
+                deliveryStatsStore.mergeSyncJson(it)
+                statisticsRevision++
+            } }
+            if (!sharedBoardEnabled || modeEpoch != sharedModeEpoch || !developerImpersonationActive) return@withLock
+            cloudApi.developerPushSharedDocuments(
+                employeeStore.exportSyncJson(),
+                deliveryStatsStore.exportSyncJson()
+            )
+            employeeBaseCount = employeeStore.count()
+            return@withLock
+        }
         val driverNumber = selectedDriver?.number ?: return@withLock
         if (deviceIdentity.leaseDriver != driverNumber || deviceIdentity.leaseToken.isNullOrBlank()) return@withLock
         val remote = cloudApi.pullDocuments()
@@ -1635,14 +1915,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun scheduleCloudSharedSync() {
-        if (!sharedBoardEnabled) return
+        if (!sharedBoardEnabled || !cloudApi.isConfigured) return
         val driverNumber = selectedDriver?.number ?: return
-        if (!cloudApi.isConfigured || deviceIdentity.leaseDriver != driverNumber || deviceIdentity.leaseToken.isNullOrBlank()) return
+        if (!developerImpersonationActive &&
+            (deviceIdentity.leaseDriver != driverNumber || deviceIdentity.leaseToken.isNullOrBlank())) return
         cloudSharedSyncJob?.cancel()
         cloudSharedSyncJob = viewModelScope.launch {
             delay(1_200)
             runCatching { syncSharedData() }
-                .onFailure { cloudStatus = "Общий список подключен · список будет синхронизирован позже" }
+                .onFailure {
+                    if (!handleDeviceAuthorizationRevoked(it)) {
+                        cloudStatus = "Общий список подключен · список будет синхронизирован позже"
+                    }
+                }
         }
     }
 
@@ -1653,7 +1938,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         cloudSyncJob = viewModelScope.launch {
             delay(450)
             runCatching { pushDeliveryBoard() }
-                .onFailure { cloudStatus = "Нет связи · изменения сохранены на устройстве и отправятся позже" }
+                .onFailure {
+                    if (!handleDeviceAuthorizationRevoked(it)) {
+                        cloudStatus = "Нет связи · изменения сохранены на устройстве и отправятся позже"
+                    }
+                }
         }
     }
 
@@ -1675,8 +1964,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 developerLoginVisible = false
             } catch (e: Exception) {
                 if (deviceIdentity.adminToken.isNullOrBlank()) {
+                    handleDeveloperSessionRevoked()
                     developerLoginVisible = true
-                    developerPanelVisible = false
                 } else {
                     developerPanelVisible = true
                     developerError = "Не удалось проверить сервер: ${e.message ?: "нет соединения"}"
@@ -1711,6 +2000,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun handleDeveloperSessionRevoked() {
+        if (!deviceIdentity.adminToken.isNullOrBlank()) return
+        developerInvisibleEnabled = false
+        if (developerImpersonationActive) exitDeveloperImpersonation()
+        developerPanelVisible = false
+        developerLoginVisible = false
+        developerOverview = null
+        developerInviteCode = null
+        developerError = null
+        developerMessage = null
+        cloudStatus = "Режим разработчика перенесён на другое устройство. Это устройство продолжает работать в обычном режиме."
+    }
+
     fun refreshDeveloperOverview(silent: Boolean = false) {
         if (developerLoading) return
         if (!silent) developerLoading = true
@@ -1719,7 +2021,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 developerOverview = cloudApi.getAdminOverview()
                 if (!silent) developerError = null
             } catch (e: Exception) {
-                if (!silent) developerError = e.message ?: "Не удалось загрузить состояние сервера"
+                if (deviceIdentity.adminToken.isNullOrBlank()) {
+                    handleDeveloperSessionRevoked()
+                } else if (!silent) {
+                    developerError = e.message ?: "Не удалось загрузить состояние сервера"
+                }
             } finally {
                 if (!silent) developerLoading = false
             }
@@ -1741,6 +2047,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 if (action == "create_invite") developerInviteCode = result.optString("invite_code").takeIf { it.isNotBlank() }
                 if (action == "set_shared_board_enabled") {
                     applySharedBoardMode(result.optBoolean("shared_board_enabled", parameters.optBoolean("enabled", true)), fromServer = false)
+                }
+                if (action == "clear_employee_database") {
+                    sharedEmployeeStore.applyRemoteResetMarker(result.optLong("reset_at"))
+                    employeeBaseCount = employeeStore.count()
+                }
+                if (action == "clear_shared_statistics") {
+                    deliveryStatsStore.applySharedResetMarker(result.optLong("reset_at"))
+                    statisticsRevision++
                 }
                 if (action == "clear_delivery_board") {
                     cloudSyncJob?.cancel()
@@ -1808,7 +2122,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 developerOverview = cloudApi.getAdminOverview()
                 updateDriverSlots()
             } catch (e: Exception) {
-                developerError = e.message ?: "Операция не выполнена"
+                if (deviceIdentity.adminToken.isNullOrBlank()) {
+                    handleDeveloperSessionRevoked()
+                } else {
+                    developerError = e.message ?: "Операция не выполнена"
+                }
             } finally {
                 developerLoading = false
             }
@@ -1856,6 +2174,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
         if (sharedBoardEnabled == enabled) {
             store.setSharedBoardEnabled(enabled)
+            refreshEmployeeStoreForMode()
+            if (enabled) refreshSharedEmployeeBaseFromServer()
             return
         }
 
@@ -1949,6 +2269,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             cloudStatus = "Локальный список · общий список выключен"
         }
 
+        refreshEmployeeStoreForMode()
+        if (enabled) refreshSharedEmployeeBaseFromServer()
         if (!fromServer) {
             developerMessage = if (enabled) "Общий список включен на этом устройстве"
             else "Локальный список включен"
@@ -2095,7 +2417,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         throw IllegalStateException(submission.optString("error", "Сервер не подтвердил создание общего списка"))
                     }
                     if (authoritative == null || !store.importBoardJson(authoritative, currentDriverNumber)) {
-                        throw IllegalStateException("Сервер принял заброс, но не вернул актуальный общий список. Повторите обработку.")
+                        throw IllegalStateException("Сервер принял запрос, но не вернул актуальный общий список. Повторите обработку.")
                     }
 
                     sourceAcceptedForStats = true
@@ -2267,9 +2589,54 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         persist()
     }
 
+    private fun finishDeveloperImpersonationTrip() {
+        if (tripFinishInProgress || !developerImpersonationActive) return
+        tripFinishInProgress = true
+        cloudSyncJob?.cancel()
+        cloudSharedSyncJob?.cancel()
+        stopLocationSharing(clearRemoteLocation = false)
+        viewModelScope.launch {
+            try {
+                if (cloudBoardDirty) pushDeliveryBoard(navigateAfterApply = false)
+                if (cloudBoardDirty) throw IllegalStateException("Общий список еще не подтвержден сервером")
+                if (!sharedBoardEnabled || !developerImpersonationActive) return@launch
+                syncSharedData()
+                currentScreen = Screen.Finished
+                val finishedAt = System.currentTimeMillis()
+                delay(2_200L)
+                developerImpersonationActive = false
+                selectedDriver = null
+                people = emptyList()
+                structured = emptyList()
+                undefinedPeople = emptyList()
+                inputText = ""
+                errorMessage = null
+                slotMode = SlotMode.AUTO
+                isCorrectingSharedList = false
+                correctionPreviousInput = null
+                store.setCorrectionState(false)
+                store.clear()
+                store.setActiveSessionMode(shared = true)
+                cloudBoardDirty = false
+                lastCloudBoardPeopleSnapshot = emptyList()
+                lastCloudBoardSlotModeSnapshot = SlotMode.AUTO
+                currentScreen = Screen.Help
+                cloudStatus = "Инвиз разработчика · общий список синхронизирован"
+                persist()
+                val elapsed = System.currentTimeMillis() - finishedAt
+                if (elapsed < 2_200L) delay(2_200L - elapsed)
+            } catch (e: Exception) {
+                currentScreen = Screen.Result
+                errorMessage = "Не удалось синхронизировать изменения перед завершением: ${e.message ?: "нет связи с сервером"}. Список не очищен. Повторите попытку."
+            } finally {
+                tripFinishInProgress = false
+            }
+        }
+    }
+
     fun finishTrip() {
         if (developerImpersonationActive) {
-            exitDeveloperImpersonation()
+            finishDeveloperImpersonationTrip()
             return
         }
         val finishedDriver = selectedDriver?.number ?: deviceIdentity.leaseDriver
@@ -2298,7 +2665,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             } catch (e: Exception) {
                 tripFinishInProgress = false
                 currentScreen = Screen.Result
-                errorMessage = "Не удалось завершить развоз: ${e.message ?: "нет связи с сервером"}. Данные и сохранены. Повторите при восстановлении связи."
+                errorMessage = "Не удалось завершить развоз: ${e.message ?: "нет связи с сервером"}. Данные сохранены. Повторите при восстановлении связи."
 
                 if (finishingSharedBoard && finishedDriver != null &&
                     deviceIdentity.leaseDriver == finishedDriver && !deviceIdentity.leaseToken.isNullOrBlank()) {
@@ -2377,7 +2744,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     val hasLease = driverNumber != null &&
                         deviceIdentity.leaseDriver == driverNumber &&
                         !deviceIdentity.leaseToken.isNullOrBlank()
-                    val refreshed = if (hasLease) {
+                    val refreshed = if (developerImpersonationActive || hasLease) {
                         runCatching { syncSharedData() }.isSuccess
                     } else {
                         false
@@ -2509,13 +2876,30 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun importEmployeeBase(uri: Uri) {
         lastBaseMessage = null
+        val targetStore = employeeStore
+        val targetSharedMode = sharedBoardEnabled
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
-                employeeStore.importFromExcel(uri)
+                targetStore.importFromExcel(uri)
             }
-            employeeBaseCount = employeeStore.count()
+            if (employeeStore === targetStore) employeeBaseCount = targetStore.count()
             lastBaseMessage = result.message
-            scheduleCloudSharedSync()
+            if (result.imported > 0 && targetSharedMode) {
+                if (cloudApi.isConfigured && deviceIdentity.isEnrolled) {
+                    try {
+                        val canonical = cloudApi.pushSharedEmployees(sharedEmployeeStore.exportSyncJson())
+                        sharedEmployeeStore.mergeSyncJson(canonical)
+                        if (employeeStore === sharedEmployeeStore) employeeBaseCount = sharedEmployeeStore.count()
+                        lastBaseMessage = "${result.message} · общая база синхронизирована"
+                    } catch (e: Exception) {
+                        if (!handleDeviceAuthorizationRevoked(e)) {
+                            lastBaseMessage = "${result.message} · не удалось отправить общую базу: ${e.message ?: "нет связи с сервером"}"
+                        }
+                    }
+                } else {
+                    lastBaseMessage = "${result.message} · для общей синхронизации подключите устройство"
+                }
+            }
         }
     }
 

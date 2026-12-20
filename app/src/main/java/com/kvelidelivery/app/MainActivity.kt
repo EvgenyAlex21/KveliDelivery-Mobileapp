@@ -217,8 +217,8 @@ fun KveliDeliveryApp(viewModel: AppViewModel = viewModel()) {
                         }
                     },
                     onCorrectOriginalList = { viewModel.startCorrectingSharedList() },
-                    canCorrectOriginalList = viewModel.sharedBoardEnabled && viewModel.hasActiveAccess &&
-                        !viewModel.developerImpersonationActive &&
+                    canCorrectOriginalList = viewModel.sharedBoardEnabled &&
+                        (viewModel.developerImpersonationActive || viewModel.hasActiveAccess) &&
                         (viewModel.inputText.isNotBlank() || viewModel.people.isNotEmpty()),
                     developerImpersonation = viewModel.developerImpersonationActive
                 )
@@ -233,6 +233,10 @@ fun KveliDeliveryApp(viewModel: AppViewModel = viewModel()) {
         }
     }
 
+    if (viewModel.deviceAccessDisabled && !viewModel.deviceAccessNoticeDismissed) {
+        DeviceAccessDisabledDialog(onDismiss = { viewModel.dismissDeviceAccessNotice() })
+    }
+
     if (viewModel.showEnrollmentDialog) {
         EnrollmentDialog(
             initialName = viewModel.deviceDisplayName,
@@ -240,6 +244,16 @@ fun KveliDeliveryApp(viewModel: AppViewModel = viewModel()) {
             error = viewModel.enrollmentError,
             onDismissError = { viewModel.clearEnrollmentError() },
             onEnroll = { name, code -> viewModel.enrollDevice(name, code) }
+        )
+    }
+
+    if (viewModel.driverDisplayNameDialogVisible) {
+        DriverDisplayNameDialog(
+            initialName = viewModel.deviceDisplayName,
+            loading = viewModel.driverDisplayNameLoading,
+            error = viewModel.driverDisplayNameError,
+            onDismissError = { viewModel.dismissDriverDisplayNameError() },
+            onSave = { name -> viewModel.updateDriverDisplayName(name) }
         )
     }
 
@@ -264,9 +278,16 @@ fun KveliDeliveryApp(viewModel: AppViewModel = viewModel()) {
             onForceRelease = { number -> viewModel.runDeveloperAction("force_release", org.json.JSONObject().put("driver_number", number)) },
             onDisableDevice = { id -> viewModel.runDeveloperAction("disable_device", org.json.JSONObject().put("device_id", id)) },
             onEnableDevice = { id -> viewModel.runDeveloperAction("enable_device", org.json.JSONObject().put("device_id", id)) },
-            onDeleteDevice = { id -> viewModel.runDeveloperAction("delete_device", org.json.JSONObject().put("device_id", id)) },
+            onDeleteDevice = { id, password ->
+                val parameters = org.json.JSONObject().put("device_id", id)
+                if (!password.isNullOrBlank()) parameters.put("developer_password", password)
+                viewModel.runDeveloperAction("delete_device", parameters)
+            },
+            currentDeviceId = viewModel.currentDeviceId,
             onResetAll = { viewModel.runDeveloperAction("reset_all_sessions") },
             onClearBoard = { viewModel.runDeveloperAction("clear_delivery_board") },
+            onClearEmployees = { viewModel.runDeveloperAction("clear_employee_database") },
+            onClearStatistics = { viewModel.runDeveloperAction("clear_shared_statistics") },
             onCreateInvite = { viewModel.runDeveloperAction("create_invite") },
             inviteCode = viewModel.developerInviteCode,
             onLogout = { viewModel.logoutDeveloper() },

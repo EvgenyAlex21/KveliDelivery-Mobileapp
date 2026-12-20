@@ -132,7 +132,7 @@ fun TimedMessage(
                     color = content,
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Medium,
-                    textAlign = TextAlign.Justify
+                    textAlign = TextAlign.Start
                 )
                 Spacer(Modifier.width(1.dp))
                 if (autoDismiss) {

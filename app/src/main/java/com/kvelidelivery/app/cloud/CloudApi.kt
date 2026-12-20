@@ -32,7 +32,15 @@ class CloudApi(private val identity: DeviceIdentityStore) {
         val staleSource: Boolean = false,
         val reset: Boolean = false
     )
-    data class AdminDevice(val id: String, val name: String, val model: String, val active: Boolean, val lastSeen: String?)
+    data class AdminDevice(
+        val id: String,
+        val name: String,
+        val model: String,
+        val active: Boolean,
+        val lastSeen: String?,
+        val isDeveloper: Boolean = false,
+        val isCurrentDeveloper: Boolean = false
+    )
     data class AdminAudit(val id: Long, val action: String, val target: String?, val createdAt: String)
     data class AdminOverview(
         val slots: List<DriverSlot>,
@@ -88,6 +96,14 @@ class CloudApi(private val identity: DeviceIdentityStore) {
             identity.deviceToken = it
             identity.markEnrolled()
         }
+    }
+
+    suspend fun renameCurrentDevice(displayName: String) = withContext(Dispatchers.IO) {
+        val cleanName = displayName.trim()
+        if (cleanName.length !in 2..20) throw CloudApiException("Имя должно содержать от 2 до 20 символов")
+        val response = deviceRequest("rename_device", JSONObject().put("display_name", cleanName))
+        if (!response.optBoolean("ok")) throw CloudApiException(response.optString("error", "Не удалось изменить имя устройства"))
+        identity.displayName = cleanName
     }
 
     suspend fun getSlots(): List<DriverSlot> = withContext(Dispatchers.IO) {
@@ -175,6 +191,16 @@ class CloudApi(private val identity: DeviceIdentityStore) {
     suspend fun pullSharedStatistics(): JSONArray = withContext(Dispatchers.IO) {
         val response = deviceRequest("stats_pull", JSONObject())
         response.optJSONArray("payload") ?: JSONArray()
+    }
+
+    suspend fun pullSharedEmployees(): JSONArray = withContext(Dispatchers.IO) {
+        val response = deviceRequest("employees_pull", JSONObject())
+        response.optJSONArray("payload") ?: JSONArray()
+    }
+
+    suspend fun pushSharedEmployees(payload: JSONArray): JSONArray = withContext(Dispatchers.IO) {
+        val response = deviceRequest("employees_push", JSONObject().put("payload", payload))
+        response.optJSONArray("payload") ?: payload
     }
 
     suspend fun pullDocuments(): Map<String, CloudDocument> = withContext(Dispatchers.IO) {
@@ -295,6 +321,46 @@ class CloudApi(private val identity: DeviceIdentityStore) {
         )
     }
 
+    suspend fun developerReplaceOriginalList(
+        driverNumber: Int,
+        sourcePayload: JSONObject,
+        contentHash: String,
+        expectedPreviousHash: String,
+        boardPayload: JSONObject
+    ): JSONObject = withContext(Dispatchers.IO) {
+        developerAction(
+            "impersonation_replace_list",
+            JSONObject()
+                .put("driver_number", driverNumber)
+                .put("payload", sourcePayload)
+                .put("content_hash", contentHash)
+                .put("expected_previous_hash", expectedPreviousHash)
+                .put("board_payload", boardPayload)
+        )
+    }
+
+    suspend fun developerPullSharedDocuments(): Map<String, CloudDocument> = withContext(Dispatchers.IO) {
+        val response = developerAction("shared_data_pull")
+        val array = response.optJSONArray("documents") ?: JSONArray()
+        buildMap {
+            for (i in 0 until array.length()) {
+                val item = array.optJSONObject(i) ?: continue
+                val key = item.optString("document_key")
+                if (key.isNotBlank()) {
+                    put(key, CloudDocument(key, item.opt("payload") ?: JSONArray(), item.optLong("revision")))
+                }
+            }
+        }
+    }
+
+    suspend fun developerPushSharedDocuments(employees: JSONArray, stats: JSONArray): JSONObject =
+        withContext(Dispatchers.IO) {
+            developerAction(
+                "shared_data_push",
+                JSONObject().put("employees", employees).put("stats", stats)
+            )
+        }
+
     suspend fun pullListSubmissions(): List<ListSubmission> = withContext(Dispatchers.IO) {
         val leaseToken = identity.leaseToken ?: throw CloudApiException("Нет активного места")
         val response = deviceRequest("list_submissions", JSONObject().put("lease_token", leaseToken))
@@ -341,7 +407,7 @@ class CloudApi(private val identity: DeviceIdentityStore) {
     suspend fun developerLogin(login: String, password: String): String = withContext(Dispatchers.IO) {
         val response = request(
             path = "developer-api",
-            body = JSONObject().put("action", "login").put("login", login).put("password", password)
+            body = JSONObject().put("action", "login").put("login", login).put("password", password).put("device_id", identity.deviceId)
         )
         response.getString("admin_token").also { identity.adminToken = it }
     }
@@ -371,7 +437,9 @@ class CloudApi(private val identity: DeviceIdentityStore) {
                     name = item.optString("display_name"),
                     model = item.optString("device_model"),
                     active = item.optBoolean("active"),
-                    lastSeen = item.optString("last_seen_at").takeIf { it.isNotBlank() && it != "null" }
+                    lastSeen = item.optString("last_seen_at").takeIf { it.isNotBlank() && it != "null" },
+                    isDeveloper = item.optBoolean("is_developer", false),
+                    isCurrentDeveloper = item.optBoolean("is_current_developer", false)
                 )
             }
         }
@@ -444,11 +512,26 @@ class CloudApi(private val identity: DeviceIdentityStore) {
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
             val text = stream?.use { input -> BufferedReader(InputStreamReader(input)).readText() }.orEmpty()
             val json = runCatching { JSONObject(text) }.getOrElse { JSONObject() }
-            if (status == 401 && adminToken != null) {
+            val errorMessage = json.optString("error").takeIf { it.isNotBlank() }
+            if (status == 401 && adminToken != null && (
+                    errorMessage.orEmpty().contains("сессия разработчика истекла", ignoreCase = true) ||
+                        errorMessage.orEmpty().contains("требуется вход разработчика", ignoreCase = true)
+                    )) {
                 identity.adminToken = null
             }
             if (status !in 200..299 || (!allowApplicationError && !json.optBoolean("ok", status in 200..299))) {
-                throw CloudApiException(json.optString("error").takeIf { it.isNotBlank() } ?: "Ошибка сервера ($status)")
+                val deviceAccessDisabled = deviceToken != null && status == 403 &&
+                    errorMessage.orEmpty().contains("доступ к команде временно отключен", ignoreCase = true)
+                val authorizationRevoked = deviceToken != null && !deviceAccessDisabled && (
+                    status == 401 ||
+                        errorMessage.orEmpty().contains("устройство не авторизовано", ignoreCase = true) ||
+                        errorMessage.orEmpty().contains("устройство отключено", ignoreCase = true)
+                    )
+                throw CloudApiException(
+                    errorMessage ?: "Ошибка сервера ($status)",
+                    deviceAuthorizationRevoked = authorizationRevoked,
+                    deviceAccessDisabled = deviceAccessDisabled
+                )
             }
             return json
         } finally {
@@ -456,5 +539,5 @@ class CloudApi(private val identity: DeviceIdentityStore) {
         }
     }
 
-    class CloudApiException(message: String) : Exception(message)
+    class CloudApiException(message: String, val deviceAuthorizationRevoked: Boolean = false, val deviceAccessDisabled: Boolean = false) : Exception(message)
 }

@@ -72,14 +72,14 @@ fun EnrollmentDialog(
     onDismissError: () -> Unit = {},
     onEnroll: (String, String) -> Unit
 ) {
-    var name by androidx.compose.runtime.remember(initialName) { androidx.compose.runtime.mutableStateOf(initialName) }
+    var name by androidx.compose.runtime.remember(initialName) { androidx.compose.runtime.mutableStateOf(initialName.take(20)) }
     var code by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf("") }
     AlertDialog(
         onDismissRequest = {},
         icon = { androidx.compose.material3.Icon(Icons.Rounded.Shield, null, tint = MaterialTheme.colorScheme.primary) },
         title = {
             Text(
-                "Подключение к команде",
+                "Присоединиться к команде",
                 modifier = Modifier.fillMaxWidth(),
                 textAlign = TextAlign.Center
             )
@@ -92,7 +92,7 @@ fun EnrollmentDialog(
                 )
                 OutlinedTextField(
                     value = name,
-                    onValueChange = { name = it },
+                    onValueChange = { if (it.length <= 20) name = it },
                     modifier = Modifier.fillMaxWidth(),
                     label = { Text("Ваше имя") },
                     singleLine = true,
@@ -125,8 +125,70 @@ fun EnrollmentDialog(
                     enabled = !loading && name.trim().length >= 2 && code.isNotBlank()
                 ) {
                     if (loading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                    else Text("Подключить устройство")
+                    else Text("Присоединиться")
                 }
+            }
+        }
+    )
+}
+
+
+@Composable
+fun DriverDisplayNameDialog(
+    initialName: String,
+    loading: Boolean,
+    error: String?,
+    onDismissError: () -> Unit = {},
+    onSave: (String) -> Unit
+) {
+    var name by androidx.compose.runtime.remember(initialName) { androidx.compose.runtime.mutableStateOf(initialName.take(20)) }
+    AlertDialog(
+        onDismissRequest = {},
+        icon = { androidx.compose.material3.Icon(Icons.Rounded.Shield, null, tint = MaterialTheme.colorScheme.primary) },
+        title = { Text("Укажите имя для работы", modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Для занятия водительского места вместо логина разработчика нужно указать имя.", style = MaterialTheme.typography.bodyMedium)
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { if (it.length <= 20) name = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Ваше имя") },
+                    singleLine = true,
+                    enabled = !loading
+                )
+                TimedMessage(message = error, tone = MessageTone.Error, onDismiss = onDismissError)
+            }
+        },
+        confirmButton = {
+            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Button(
+                    onClick = { onSave(name.trim()) },
+                    enabled = !loading && name.trim().length in 2..20 && !name.trim().equals("x_evgenyalex_x", true)
+                ) {
+                    if (loading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                    else Text("Сохранить имя")
+                }
+            }
+        }
+    )
+}
+
+@Composable
+fun DeviceAccessDisabledDialog(onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { androidx.compose.material3.Icon(Icons.Rounded.Lock, null, tint = MaterialTheme.colorScheme.error) },
+        title = { Text("Доступ временно отключен", modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center) },
+        text = {
+            Text(
+                "Разработчик временно приостановил доступ этого устройства. Доступ восстановится автоматически после разрешения.",
+                textAlign = TextAlign.Center
+            )
+        },
+        confirmButton = {
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                TextButton(onClick = onDismiss) { Text("Понятно") }
             }
         }
     )
@@ -222,9 +284,12 @@ fun DeveloperPanelDialog(
     onForceRelease: (Int) -> Unit,
     onDisableDevice: (String) -> Unit,
     onEnableDevice: (String) -> Unit,
-    onDeleteDevice: (String) -> Unit,
+    onDeleteDevice: (String, String?) -> Unit,
+    currentDeviceId: String,
     onResetAll: () -> Unit,
     onClearBoard: () -> Unit,
+    onClearEmployees: () -> Unit,
+    onClearStatistics: () -> Unit,
     onCreateInvite: () -> Unit,
     inviteCode: String? = null,
     onLogout: () -> Unit,
@@ -236,7 +301,12 @@ fun DeveloperPanelDialog(
 ) {
     var showResetConfirmation by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     var showClearBoardConfirmation by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    var showClearEmployeesConfirmation by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    var showClearStatisticsConfirmation by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     var forceReleaseDriver by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<Int?>(null) }
+    var deletingDeveloperDevice by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<CloudApi.AdminDevice?>(null) }
+    var developerDeletePassword by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf("") }
+    var showSelfDisableWarning by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     var codeCopied by androidx.compose.runtime.remember(inviteCode) { androidx.compose.runtime.mutableStateOf(false) }
     val clipboardManager = LocalClipboardManager.current
     val occupiedCount = overview?.slots?.count { it.occupied } ?: 0
@@ -450,11 +520,34 @@ fun DeveloperPanelDialog(
                                             }
                                         }
                                         Text("Последняя активность · ${formatDeveloperTimestamp(device.lastSeen)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        val protectedDeveloperDevice = device.isDeveloper || device.isCurrentDeveloper || device.id == currentDeviceId
+                                        val currentDeveloperDevice = device.isCurrentDeveloper || device.id == currentDeviceId
                                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-                                            TextButton(onClick = { if (device.active) onDisableDevice(device.id) else onEnableDevice(device.id) }, enabled = !loading) {
+                                            TextButton(
+                                                onClick = {
+                                                    if (device.active && currentDeveloperDevice) {
+                                                        showSelfDisableWarning = true
+                                                    } else if (device.active) {
+                                                        onDisableDevice(device.id)
+                                                    } else {
+                                                        onEnableDevice(device.id)
+                                                    }
+                                                },
+                                                enabled = !loading
+                                            ) {
                                                 Text(if (device.active) "Отключить" else "Включить")
                                             }
-                                            TextButton(onClick = { onDeleteDevice(device.id) }, enabled = !loading) {
+                                            TextButton(
+                                                onClick = {
+                                                    if (protectedDeveloperDevice) {
+                                                        developerDeletePassword = ""
+                                                        deletingDeveloperDevice = device
+                                                    } else {
+                                                        onDeleteDevice(device.id, null)
+                                                    }
+                                                },
+                                                enabled = !loading
+                                            ) {
                                                 Text("Удалить", color = MaterialTheme.colorScheme.error)
                                             }
                                         }
@@ -540,6 +633,26 @@ fun DeveloperPanelDialog(
                             Text("Очистить общий список текущего дня")
                         }
                         OutlinedButton(
+                            onClick = { showClearEmployeesConfirmation = true },
+                            enabled = !loading,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(15.dp)
+                        ) {
+                            androidx.compose.material3.Icon(Icons.Rounded.Delete, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.error)
+                            Spacer(Modifier.size(8.dp))
+                            Text("Очистить базу сотрудников", color = MaterialTheme.colorScheme.error)
+                        }
+                        OutlinedButton(
+                            onClick = { showClearStatisticsConfirmation = true },
+                            enabled = !loading,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(15.dp)
+                        ) {
+                            androidx.compose.material3.Icon(Icons.Rounded.Delete, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.error)
+                            Spacer(Modifier.size(8.dp))
+                            Text("Очистить общую статистику", color = MaterialTheme.colorScheme.error)
+                        }
+                        OutlinedButton(
                             onClick = { showResetConfirmation = true },
                             enabled = !loading,
                             modifier = Modifier.fillMaxWidth(),
@@ -563,6 +676,64 @@ fun DeveloperPanelDialog(
                 }
             }
         }
+    }
+
+    if (showSelfDisableWarning) {
+        AlertDialog(
+            onDismissRequest = { showSelfDisableWarning = false },
+            icon = { androidx.compose.material3.Icon(Icons.Rounded.AdminPanelSettings, null, tint = MaterialTheme.colorScheme.primary) },
+            title = { Text("Нельзя отключить себя", modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center) },
+            text = { Text("На этом устройстве открыт режим разработчика. Сначала выйдите из режима или войдите в него с другого устройства, чтобы изменить доступ этого устройства.") },
+            confirmButton = {
+                TextButton(onClick = { showSelfDisableWarning = false }) {
+                    Text("Понятно")
+                }
+            }
+        )
+    }
+
+    deletingDeveloperDevice?.let { device ->
+        AlertDialog(
+            onDismissRequest = {
+                deletingDeveloperDevice = null
+                developerDeletePassword = ""
+            },
+            icon = { androidx.compose.material3.Icon(Icons.Rounded.AdminPanelSettings, null, tint = MaterialTheme.colorScheme.error) },
+            title = { Text("Удаление устройства разработчика", modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Это устройство использовало режим разработчика. Для подтверждения удаления введите пароль разработчика. Регистрация устройства и его водительские сессии будут удалены; для повторного подключения потребуется новый код.")
+                    OutlinedTextField(
+                        value = developerDeletePassword,
+                        onValueChange = { developerDeletePassword = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Пароль разработчика") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password)
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val password = developerDeletePassword
+                        deletingDeveloperDevice = null
+                        developerDeletePassword = ""
+                        onDeleteDevice(device.id, password)
+                    },
+                    enabled = !loading && developerDeletePassword.isNotBlank()
+                ) {
+                    Text("Подтвердить удаление", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    deletingDeveloperDevice = null
+                    developerDeletePassword = ""
+                }) { Text("Отмена") }
+            }
+        )
     }
 
     forceReleaseDriver?.let { number ->
@@ -591,6 +762,34 @@ fun DeveloperPanelDialog(
                 }
             },
             dismissButton = { TextButton(onClick = { showClearBoardConfirmation = false }) { Text("Отмена") } }
+        )
+    }
+    if (showClearEmployeesConfirmation) {
+        AlertDialog(
+            onDismissRequest = { showClearEmployeesConfirmation = false },
+            icon = { androidx.compose.material3.Icon(Icons.Rounded.WarningAmber, null, tint = MaterialTheme.colorScheme.error) },
+            title = { Text("Очистить базу сотрудников?") },
+            text = { Text("Общая база сотрудников будет удалена на сервере. На устройствах записи исчезнут после ближайшей синхронизации. Списки текущего развоза и водительские места не изменятся.") },
+            confirmButton = {
+                TextButton(onClick = { showClearEmployeesConfirmation = false; onClearEmployees() }, enabled = !loading) {
+                    Text("Очистить базу", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = { TextButton(onClick = { showClearEmployeesConfirmation = false }) { Text("Отмена") } }
+        )
+    }
+    if (showClearStatisticsConfirmation) {
+        AlertDialog(
+            onDismissRequest = { showClearStatisticsConfirmation = false },
+            icon = { androidx.compose.material3.Icon(Icons.Rounded.WarningAmber, null, tint = MaterialTheme.colorScheme.error) },
+            title = { Text("Очистить общую статистику?") },
+            text = { Text("Общая статистика будет удалена на сервере и на устройствах после синхронизации. Локальная статистика устройств останется.") },
+            confirmButton = {
+                TextButton(onClick = { showClearStatisticsConfirmation = false; onClearStatistics() }, enabled = !loading) {
+                    Text("Очистить статистику", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = { TextButton(onClick = { showClearStatisticsConfirmation = false }) { Text("Отмена") } }
         )
     }
     if (showResetConfirmation) {

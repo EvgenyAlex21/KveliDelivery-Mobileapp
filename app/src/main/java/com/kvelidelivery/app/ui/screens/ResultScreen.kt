@@ -148,7 +148,10 @@ fun ResultScreen(
                         } else if (!cloudStatus.isNullOrBlank()) {
                             val connected = cloudStatus.contains("подключено", ignoreCase = true) ||
                                 cloudStatus.contains("актуальна", ignoreCase = true) ||
-                                cloudStatus.contains("синхронизация", ignoreCase = true)
+                                cloudStatus.contains("синхронизация", ignoreCase = true) ||
+                                cloudStatus.contains("синхронизирован", ignoreCase = true) ||
+                                (developerImpersonation && cloudStatus.contains("инвиз разработчика", ignoreCase = true) &&
+                                    !cloudStatus.contains("нет связи", ignoreCase = true))
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Icon(
                                     if (connected) Icons.Rounded.CloudDone else Icons.Rounded.CloudOff,
@@ -157,7 +160,9 @@ fun ResultScreen(
                                     tint = if (connected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
                                 )
                                 Text(
-                                    if (connected) "Общий список · автообновление" else "Нет связи · локальное сохранение",
+                                    if (developerImpersonation && connected) "Общий список · режим разработчика"
+                                    else if (connected) "Общий список · автообновление"
+                                    else "Нет связи · локальное сохранение",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = if (connected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
                                 )
@@ -316,7 +321,7 @@ fun ResultScreen(
                 }
             }
 
-            if (sharedBoardEnabled && canCorrectOriginalList && !developerImpersonation) {
+            if (sharedBoardEnabled && canCorrectOriginalList) {
                 item(key = "correct-original-list") {
                     OutlinedButton(
                         onClick = onCorrectOriginalList,
@@ -516,7 +521,9 @@ fun ResultScreen(
             title = { Text("Завершить развоз?") },
             text = {
                 Text(
-                    if (sharedBoardEnabled) {
+                    if (developerImpersonation) {
+                        "Вы завершаете работу с общим списком в режиме разработчика. Список останется доступен водителям, а их рабочие места не будут освобождены."
+                    } else if (sharedBoardEnabled) {
                         "Рабочее место освободится, но общий список сохранится. Чтобы продолжить после случайного завершения, выберите того же водителя — приложение восстановит текущий список."
                     } else {
                         "Текущий локальный список и отметки будут очищены на этом устройстве. После завершения можно будет сформировать новый список."
@@ -945,6 +952,73 @@ private fun SectionHeader(icon: @Composable () -> Unit, title: String) {
     }
 }
 
+
+private val editableRoleOptions = listOf(
+    "офф" to "Офф",
+    "офф-ран" to "Ран",
+    "кух" to "Кух",
+    "клин" to "Клин",
+    "хост" to "Хост",
+    "бар" to "Бар",
+    "дост" to "Дост",
+    "кар" to "Кар",
+    "мен" to "Мен"
+)
+
+private fun canonicalEditableRole(value: String): String? {
+    val key = value.trim().lowercase(java.util.Locale("ru")).replace('ё', 'е').replace(Regex("\\s+"), " ")
+    return when (key) {
+        "офф", "официант", "официанты", "офики", "офис", "офисы", "офницы", "офники", "вип", "развоз", "терраса" -> "офф"
+        "офф-ран", "офф ран", "раннер", "ранеры" -> "офф-ран"
+        "кух", "кухня" -> "кух"
+        "клин", "клининг" -> "клин"
+        "хост", "хостес", "хостушки", "хосты", "милашки" -> "хост"
+        "бар", "бармен", "барменчики" -> "бар"
+        "дост", "доставка" -> "дост"
+        "кар", "караоке", "ка" -> "кар"
+        "мен", "менеджер", "менеджеры" -> "мен"
+        else -> null
+    }
+}
+
+@Composable
+private fun PersonRoleSelector(role: String, onRoleChange: (String) -> Unit) {
+    val canonical = canonicalEditableRole(role)
+    val options = buildList {
+        addAll(editableRoleOptions)
+        if (role.isNotBlank() && canonical == null) add(role to role)
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("Роль", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        options.chunked(4).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                row.forEach { (value, label) ->
+                    FilterChip(
+                        selected = if (value.isBlank()) role.isBlank() else if (canonical != null) canonical == value else role == value,
+                        onClick = { onRoleChange(value) },
+                        label = {
+                            Text(
+                                text = label,
+                                fontSize = 10.sp,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.fillMaxWidth(),
+                                textAlign = TextAlign.Center
+                            )
+                        },
+                        modifier = Modifier.weight(1f),
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = PrimaryBlue,
+                            selectedLabelColor = Color.White
+                        )
+                    )
+                }
+                repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+    }
+}
+
 @Composable
 private fun EditPersonDialog(
     person: Person,
@@ -967,6 +1041,8 @@ private fun EditPersonDialog(
         title = {
             Text(
                 "Редактировать",
+                modifier = Modifier.fillMaxWidth(),
+                textAlign = TextAlign.Center,
                 fontWeight = FontWeight.Bold
             )
         },
@@ -991,13 +1067,7 @@ private fun EditPersonDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                OutlinedTextField(
-                    value = role,
-                    onValueChange = { role = it },
-                    label = { Text("Роль (клин, офф, бар…)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                PersonRoleSelector(role = role, onRoleChange = { role = it })
                 Text(
                     "Район",
                     style = MaterialTheme.typography.labelMedium,
@@ -1116,6 +1186,8 @@ private fun AddPersonDialog(
         title = {
             Text(
                 "Добавить человека",
+                modifier = Modifier.fillMaxWidth(),
+                textAlign = TextAlign.Center,
                 fontWeight = FontWeight.Bold
             )
         },
@@ -1140,13 +1212,7 @@ private fun AddPersonDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                OutlinedTextField(
-                    value = role,
-                    onValueChange = { role = it },
-                    label = { Text("Роль (клин, офф, бар…)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                PersonRoleSelector(role = role, onRoleChange = { role = it })
                 Text(
                     "Район",
                     style = MaterialTheme.typography.labelMedium,

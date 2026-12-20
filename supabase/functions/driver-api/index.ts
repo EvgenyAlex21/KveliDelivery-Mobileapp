@@ -59,9 +59,9 @@ async function authenticateDevice(request: Request) {
   const rawToken = request.headers.get("x-device-token") ?? "";
   if (!rawToken) return null;
   const tokenHash = await sha256(rawToken);
-  const rows = await rest(`devices?token_hash=eq.${encodeURIComponent(tokenHash)}&active=eq.true&group_id=eq.${GROUP_ID}&select=device_id,group_id,display_name,device_model,active`);
+  const rows = await rest(`devices?token_hash=eq.${encodeURIComponent(tokenHash)}&group_id=eq.${GROUP_ID}&select=device_id,group_id,display_name,device_model,active`);
   const device = Array.isArray(rows) ? rows[0] : null;
-  if (device) {
+  if (device?.active) {
     await rest(`devices?device_id=eq.${encodeURIComponent(device.device_id)}`, "PATCH", { last_seen_at: new Date().toISOString() });
   }
   return device;
@@ -82,7 +82,7 @@ Deno.serve(async (request) => {
       const deviceId = String(body.device_id ?? "").trim();
       const deviceModel = String(body.device_model ?? "Android").trim().slice(0, 120);
       const pairingCode = String(body.pairing_code ?? "");
-      if (displayName.length < 2 || displayName.length > 60 || !deviceId || deviceId.length > 80 || pairingCode.length < 8) {
+      if (displayName.length < 2 || displayName.length > 20 || !deviceId || deviceId.length > 80 || pairingCode.length < 8) {
         return json({ ok: false, error: "Проверьте имя и код приглашения" }, 400);
       }
       const bootstrapCode = Deno.env.get("INITIAL_PAIRING_CODE") ?? "";
@@ -105,6 +105,20 @@ Deno.serve(async (request) => {
 
     const device = await authenticateDevice(request);
     if (!device) return json({ ok: false, error: "Устройство не авторизовано. Повторите подключение или обратитесь к разработчику." }, 401);
+    if (!device.active) return json({ ok: false, error: "Доступ к команде временно отключен разработчиком." }, 403);
+
+    if (action === "rename_device") {
+      const displayName = String(p.display_name ?? "").trim();
+      if (displayName.length < 2 || displayName.length > 20 || displayName.toLowerCase() === "x_evgenyalex_x") {
+        return json({ ok: false, error: "Укажите имя с длиной 2-20 символов" }, 400);
+      }
+      await rest(
+        `devices?device_id=eq.${encodeURIComponent(device.device_id)}&group_id=eq.${encodeURIComponent(GROUP_ID)}&active=eq.true`,
+        "PATCH",
+        { display_name: displayName, last_seen_at: new Date().toISOString() },
+      );
+      return json({ ok: true, display_name: displayName });
+    }
 
     if (action === "settings") {
       await rpc("maintain_delivery_board", { p_group_id: GROUP_ID });
@@ -121,6 +135,24 @@ Deno.serve(async (request) => {
       );
       const row = Array.isArray(rows) ? rows[0] : null;
       return json({ ok: true, payload: row?.payload ?? [], revision: row?.revision ?? 0 });
+    }
+
+    if (action === "employees_pull") {
+      const rows = await rest(
+        `shared_documents?group_id=eq.${encodeURIComponent(GROUP_ID)}&document_key=eq.employees&select=payload,revision&limit=1`,
+      );
+      const row = Array.isArray(rows) ? rows[0] : null;
+      return json({ ok: true, payload: row?.payload ?? [], revision: row?.revision ?? 0 });
+    }
+
+    if (action === "employees_push") {
+      if (!Array.isArray(p.payload)) return json({ ok: false, error: "База сотрудников должна быть массивом" }, 400);
+      const result = await rpc("sync_merge_employees_for_device", {
+        p_group_id: GROUP_ID,
+        p_device_id: device.device_id,
+        p_payload: p.payload,
+      });
+      return json({ ok: true, revision: result?.revision ?? 0, payload: result?.payload ?? [] });
     }
 
     if (action === "slots") {

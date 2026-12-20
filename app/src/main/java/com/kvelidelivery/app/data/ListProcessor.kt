@@ -1029,8 +1029,7 @@ object ListProcessor {
     }
 
     private fun isReadyForRouting(person: Person): Boolean =
-        !person.name.isNullOrBlank() &&
-            person.address.isNotBlank() &&
+        person.address.isNotBlank() &&
             !person.district.isNullOrBlank() &&
             !person.role.isNullOrBlank() &&
             person.timeGroup in SLOT_ORDER &&

@@ -58,7 +58,8 @@ class EmployeeStore(context: Context, preferencesName: String = PREFS_NAME) {
             }
         } catch (_: Exception) {
         }
-        return result
+        val resetAt = prefs.getLong(KEY_RESET_AT, 0L)
+        return if (resetAt > 0L) result.filter { it.addedAt > resetAt } else result
     }
 
     private fun saveAll(records: List<EmployeeRecord>) {
@@ -100,6 +101,13 @@ class EmployeeStore(context: Context, preferencesName: String = PREFS_NAME) {
     }
 
     fun exportSyncJson(): JSONArray = JSONArray().apply {
+        val resetAt = prefs.getLong(KEY_RESET_AT, 0L)
+        if (resetAt > 0L) {
+            put(JSONObject().apply {
+                put("key", SYNC_RESET_KEY)
+                put("_adminResetAt", resetAt)
+            })
+        }
         loadAll().forEach { record ->
             put(JSONObject().apply {
                 put("key", normalizeKey(record.name, record.address))
@@ -114,26 +122,44 @@ class EmployeeStore(context: Context, preferencesName: String = PREFS_NAME) {
 
     @Synchronized
     fun mergeSyncJson(remote: JSONArray) {
+        val remoteResetAt = (0 until remote.length()).mapNotNull { index ->
+            remote.optJSONObject(index)?.takeIf { it.optString("key") == SYNC_RESET_KEY }
+                ?.optLong("_adminResetAt")
+        }.maxOrNull() ?: 0L
+        val resetAt = maxOf(prefs.getLong(KEY_RESET_AT, 0L), remoteResetAt)
+        if (resetAt > prefs.getLong(KEY_RESET_AT, 0L)) {
+            prefs.edit().putLong(KEY_RESET_AT, resetAt).apply()
+        }
         val merged = linkedMapOf<String, EmployeeRecord>()
-        (loadAll() + buildList {
-            for (i in 0 until remote.length()) {
-                val item = remote.optJSONObject(i) ?: continue
-                val address = item.optString("address").trim()
-                if (address.isBlank()) continue
-                add(EmployeeRecord(
-                    name = item.optString("name").takeIf { it.isNotBlank() && it != "null" },
-                    role = item.optString("role").takeIf { it.isNotBlank() && it != "null" },
-                    address = address,
-                    district = item.optString("district").takeIf { it.isNotBlank() && it != "null" },
-                    addedAt = item.optLong("addedAt", System.currentTimeMillis())
-                ))
-            }
-        }).forEach { record ->
-            val key = normalizeKey(record.name, record.address)
+        loadAll().filter { resetAt <= 0L || it.addedAt > resetAt }.forEach { record ->
+            merged[normalizeKey(record.name, record.address)] = record
+        }
+        for (i in 0 until remote.length()) {
+            val item = remote.optJSONObject(i) ?: continue
+            if (item.optString("key") == SYNC_RESET_KEY) continue
+            val address = item.optString("address").trim()
+            if (address.isBlank()) continue
+            val incoming = EmployeeRecord(
+                name = item.optString("name").takeIf { it.isNotBlank() && it != "null" },
+                role = item.optString("role").takeIf { it.isNotBlank() && it != "null" },
+                address = address,
+                district = item.optString("district").takeIf { it.isNotBlank() && it != "null" },
+                addedAt = item.optLong("addedAt", System.currentTimeMillis())
+            )
+            if (resetAt > 0L && incoming.addedAt <= resetAt) continue
+            val key = normalizeKey(incoming.name, incoming.address)
             val previous = merged[key]
-            if (previous == null || record.addedAt >= previous.addedAt) merged[key] = record
+            if (previous == null || incoming.addedAt >= previous.addedAt) merged[key] = incoming
         }
         saveAll(merged.values.toList())
+    }
+
+    @Synchronized
+    fun applyRemoteResetMarker(resetAt: Long) {
+        if (resetAt <= 0L) return
+        val effectiveResetAt = maxOf(prefs.getLong(KEY_RESET_AT, 0L), resetAt)
+        prefs.edit().putLong(KEY_RESET_AT, effectiveResetAt).apply()
+        saveAll(loadAll())
     }
 
     fun findDistrictByKnown(name: String?, address: String?): String? {
@@ -214,6 +240,24 @@ class EmployeeStore(context: Context, preferencesName: String = PREFS_NAME) {
             }?.role?.let { return it }
         }
         return null
+    }
+
+    @Synchronized
+    fun mergeRecords(records: List<EmployeeRecord>) {
+        if (records.isEmpty()) return
+        val merged = linkedMapOf<String, EmployeeRecord>()
+        loadAll().forEach { record ->
+            merged[normalizeKey(record.name, record.address)] = record
+        }
+        records.forEach { record ->
+            if (record.address.isBlank()) return@forEach
+            val key = normalizeKey(record.name, record.address)
+            val previous = merged[key]
+            if (previous == null || record.addedAt >= previous.addedAt) {
+                merged[key] = record
+            }
+        }
+        saveAll(merged.values.toList())
     }
 
     fun clear() {
@@ -704,5 +748,7 @@ class EmployeeStore(context: Context, preferencesName: String = PREFS_NAME) {
     companion object {
         private const val PREFS_NAME = "kveli_employee_base"
         private const val KEY_RECORDS = "records"
+        private const val KEY_RESET_AT = "admin_reset_at"
+        private const val SYNC_RESET_KEY = "__kveli_admin_reset__"
     }
 }

@@ -56,7 +56,9 @@ Deno.serve(async (request) => {
       const expectedPassword = Deno.env.get("DEVELOPER_PASSWORD") ?? "";
       const login = String(body.login ?? "");
       const password = String(body.password ?? "");
+      const deviceId = String(body.device_id ?? "").trim();
       if (expectedLogin.length < 3 || expectedPassword.length < 12) return json({ ok: false, error: "Учетные данные разработчика не настроены на сервере" }, 503);
+      if (!deviceId || deviceId.length > 80) return json({ ok: false, error: "Не удалось определить устройство для защиты режима разработчика" }, 400);
       const sourceIp = request.headers.get("cf-connecting-ip") ?? request.headers.get("x-forwarded-for")?.split(",")[0] ?? "unknown";
       const ipHash = await sha256(sourceIp.trim() || "unknown");
       const mayAttempt = await rpc("allow_admin_login", { p_ip_hash: ipHash });
@@ -68,19 +70,31 @@ Deno.serve(async (request) => {
       const token = randomToken(32);
       const configuredTtl = Number(Deno.env.get("DEVELOPER_TOKEN_TTL_HOURS") ?? "8");
       const ttlHours = Number.isFinite(configuredTtl) ? Math.max(1, Math.min(configuredTtl, 24)) : 8;
-      await rest("admin_sessions", "POST", {
-        token_hash: await sha256(token),
-        expires_at: new Date(Date.now() + ttlHours * 60 * 60 * 1000).toISOString(),
+      await rest(
+        "developer_device_registry?on_conflict=device_id",
+        "POST",
+        { device_id: deviceId, last_authenticated_at: new Date().toISOString() },
+        "resolution=merge-duplicates,return=minimal",
+      );
+      await rpc("admin_create_exclusive_session", {
+        p_token_hash: await sha256(token),
+        p_device_id: deviceId,
+        p_expires_at: new Date(Date.now() + ttlHours * 60 * 60 * 1000).toISOString(),
       });
-      await audit("developer_login", null, { login });
+      await audit("developer_login", null, { login, device_id: deviceId }).catch(() => undefined);
       return json({ ok: true, admin_token: token });
     }
 
     const rawToken = request.headers.get("x-admin-token") ?? "";
     if (!rawToken) return json({ ok: false, error: "Требуется вход разработчика" }, 401);
     const tokenHash = await sha256(rawToken);
-    const sessions = await rest(`admin_sessions?token_hash=eq.${encodeURIComponent(tokenHash)}&revoked_at=is.null&expires_at=gt.${encodeURIComponent(new Date().toISOString())}&select=token_hash`);
-    if (!Array.isArray(sessions) || sessions.length === 0) return json({ ok: false, error: "Сессия разработчика истекла" }, 401);
+    const sessions = await rest(`admin_sessions?token_hash=eq.${encodeURIComponent(tokenHash)}&revoked_at=is.null&expires_at=gt.${encodeURIComponent(new Date().toISOString())}&select=token_hash,device_id`);
+    if (!Array.isArray(sessions) || sessions.length === 0 || !sessions[0]?.device_id) return json({ ok: false, error: "Сессия разработчика истекла. Выполните вход повторно." }, 401);
+    const sessionDeviceId = String(sessions[0].device_id);
+
+    if (action === "session_ping") {
+      return json({ ok: true });
+    }
 
     if (action === "enroll_device") {
       const deviceId = String(body.device_id ?? "").trim();
@@ -135,6 +149,54 @@ Deno.serve(async (request) => {
       return json({ ok: true, ...(result ?? {}) });
     }
 
+    if (action === "impersonation_replace_list") {
+      const driverNumber = Number(p.driver_number);
+      const sourcePayload = p.payload;
+      const boardPayload = p.board_payload;
+      const contentHash = String(p.content_hash ?? "");
+      const expectedPreviousHash = String(p.expected_previous_hash ?? "");
+      if (![1, 2, 3].includes(driverNumber) || !sourcePayload || !boardPayload ||
+          contentHash.length < 16 || expectedPreviousHash.length < 16) {
+        return json({ ok: false, error: "Некорректные данные для исправления исходного списка" }, 400);
+      }
+      const result = await rpc("developer_replace_delivery_list", {
+        p_group_id: GROUP_ID,
+        p_device_id: sessionDeviceId,
+        p_admin_token_hash: tokenHash,
+        p_driver_number: driverNumber,
+        p_payload: sourcePayload,
+        p_content_hash: contentHash,
+        p_expected_previous_hash: expectedPreviousHash,
+        p_board_payload: boardPayload,
+      });
+      await audit("developer_invisible_source_replaced", String(driverNumber), {
+        status: result?.status ?? null,
+        revision: result?.board_revision ?? null,
+      });
+      return json({ ok: true, ...(result ?? {}) });
+    }
+
+    if (action === "shared_data_pull") {
+      const rows = await rest(
+        `shared_documents?group_id=eq.${encodeURIComponent(GROUP_ID)}&document_key=in.(employees,stats)&select=document_key,payload,revision`,
+      );
+      return json({ ok: true, documents: Array.isArray(rows) ? rows : [] });
+    }
+
+    if (action === "shared_data_push") {
+      if (!Array.isArray(p.employees) || !Array.isArray(p.stats)) {
+        return json({ ok: false, error: "Некорректные данные общей базы и статистики" }, 400);
+      }
+      const result = await rpc("developer_sync_shared_documents", {
+        p_group_id: GROUP_ID,
+        p_device_id: sessionDeviceId,
+        p_admin_token_hash: tokenHash,
+        p_employees: p.employees,
+        p_stats: p.stats,
+      });
+      return json({ ok: true, ...(result ?? {}) });
+    }
+
     if (action === "overview") {
       await rpc("expire_driver_leases", { p_group_id: GROUP_ID });
       await rpc("maintain_delivery_board", { p_group_id: GROUP_ID });
@@ -144,8 +206,15 @@ Deno.serve(async (request) => {
         : true;
       const leases = await rest(`driver_leases?group_id=eq.${GROUP_ID}&select=driver_number,device_id,active,lease_until`);
       const devices = await rest(`devices?group_id=eq.${GROUP_ID}&select=device_id,display_name,device_model,active,last_seen_at,created_at&order=created_at.asc`);
+      const developerDevices = await rest("developer_device_registry?select=device_id");
+      const developerDeviceIds = new Set((developerDevices ?? []).map((device: any) => String(device.device_id)));
+      const markedDevices = (devices ?? []).map((device: any) => ({
+        ...device,
+        is_developer: developerDeviceIds.has(String(device.device_id)),
+        is_current_developer: String(device.device_id) === sessionDeviceId,
+      }));
       const auditEvents = await rest(`admin_audit?group_id=eq.${GROUP_ID}&select=id,action,target,details,created_at&order=created_at.desc&limit=20`);
-      const byId = new Map((devices ?? []).map((d: any) => [d.device_id, d]));
+      const byId = new Map(markedDevices.map((d: any) => [d.device_id, d]));
       const slots = [1, 2, 3].map((number) => {
         const lease = (leases ?? []).find((l: any) => l.driver_number === number && l.active);
         const owner = lease ? byId.get(lease.device_id) as any : null;
@@ -156,7 +225,7 @@ Deno.serve(async (request) => {
           lease_until: lease?.lease_until ?? null,
         };
       });
-      return json({ ok: true, slots, devices: devices ?? [], audit: auditEvents ?? [], shared_board_enabled: sharedBoardEnabled });
+      return json({ ok: true, slots, devices: markedDevices, audit: auditEvents ?? [], shared_board_enabled: sharedBoardEnabled });
     }
 
     if (action === "set_shared_board_enabled") {
@@ -187,6 +256,9 @@ Deno.serve(async (request) => {
       const deviceId = String(p.device_id ?? "");
       if (!deviceId) return json({ ok: false, error: "Не указано устройство" }, 400);
       const active = action === "enable_device";
+      if (!active && deviceId === sessionDeviceId) {
+        return json({ ok: false, error: "Нельзя отключить устройство, на котором сейчас открыт режим разработчика." }, 409);
+      }
       await rpc("admin_set_device_active", {
         p_group_id: GROUP_ID,
         p_device_id: deviceId,
@@ -199,7 +271,19 @@ Deno.serve(async (request) => {
     if (action === "delete_device") {
       const deviceId = String(p.device_id ?? "").trim();
       if (!deviceId) return json({ ok: false, error: "Не указано устройство" }, 400);
+      const protectedRows = await rest(`developer_device_registry?device_id=eq.${encodeURIComponent(deviceId)}&select=device_id`);
+      const isDeveloperDevice = deviceId === sessionDeviceId || (Array.isArray(protectedRows) && protectedRows.length > 0);
+      if (isDeveloperDevice) {
+        const expectedPassword = Deno.env.get("DEVELOPER_PASSWORD") ?? "";
+        const suppliedPassword = String(p.developer_password ?? "");
+        if (!expectedPassword || !constantTimeEqual(suppliedPassword, expectedPassword)) {
+          return json({ ok: false, error: "Для удаления устройства разработчика требуется правильный пароль разработчика." }, 401);
+        }
+      }
       await rpc("admin_delete_device", { p_group_id: GROUP_ID, p_device_id: deviceId });
+      if (deviceId === sessionDeviceId) {
+        await rest(`admin_sessions?device_id=eq.${encodeURIComponent(deviceId)}&revoked_at=is.null`, "PATCH", { revoked_at: new Date().toISOString() });
+      }
       await audit("delete_device", deviceId);
       return json({ ok: true, message: "Устройство и его регистрация полностью удалены. Для повторного подключения нужен новый код." });
     }
@@ -220,6 +304,23 @@ Deno.serve(async (request) => {
       await rpc("admin_reset_driver_sessions", { p_group_id: GROUP_ID });
       await audit("reset_all_sessions", null);
       return json({ ok: true, message: "Все водительские сессии завершены" });
+    }
+
+    if (action === "clear_employee_database" || action === "clear_shared_statistics") {
+      const documentKey = action === "clear_employee_database" ? "employees" : "stats";
+      const result = await rpc("admin_clear_shared_data", {
+        p_group_id: GROUP_ID,
+        p_document_key: documentKey,
+      });
+      await audit(action, null, { reset_at: result?.reset_at ?? null, revision: result?.revision ?? null });
+      return json({
+        ok: true,
+        reset_at: Number(result?.reset_at ?? 0),
+        revision: Number(result?.revision ?? 0),
+        message: action === "clear_employee_database"
+          ? "Общая база сотрудников очищена. Устройства удалят старые записи при синхронизации."
+          : "Общая статистика очищена. Локальная статистика устройств сохранена.",
+      });
     }
 
     if (action === "create_invite") {
