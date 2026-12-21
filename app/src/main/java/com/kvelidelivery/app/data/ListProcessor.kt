@@ -146,7 +146,6 @@ object ListProcessor {
     fun findDistrict(addressStr: String?): String? {
         if (addressStr.isNullOrBlank()) return null
         val norm = normalize(addressStr)
-
         if ("кугеси" in norm) return "КУГЕСИ"
         if ("композитора максимова" in norm) return "ЮЗР"
         if ("мир всем" in norm) return "НЮР"
@@ -154,7 +153,7 @@ object ListProcessor {
         if ("стартовая" in norm) return "НОВЫЙ"
         if (("зелен" in norm || "зелён" in norm) && ("бульвар" in norm || Regex("\\bб\\s*зелен").containsMatchIn(norm))) return "НЧК"
         if ("ленинского комсомола" in norm || "кома" in norm) return "НЮР"
-        if ("9 пят" in norm || "9 пятилет" in norm) return "НЮР"
+        if (Regex("(?iu)9\\s*пятилетк(?:а|и)\\s+\\d").containsMatchIn(norm)) return "НЮР"
         if ("обиковская" in norm) return "НЮР"
         if ("асламаса" in norm || "бажова" in norm || "солнечный" in norm || "трактор" in norm) return "НЮР"
         if ("николаева" in norm || "колян" in norm || "воробьев" in norm || "воробьева" in norm || "купца ефремова" in norm || "бульвар юности" in norm) {
@@ -193,7 +192,7 @@ object ListProcessor {
         if ("граждан" in norm || "гражд" in norm) return "ЮЗР"
         if ("коллективн" in norm) return "ЮЗР"
         if ("грасис" in norm) return "ЮЗР"
-        if (("9" in norm || "девятой" in norm) && ("пят" in norm || "пятилет" in norm)) return "НЮР"
+        if (Regex("(?iu)9\\s*пятилетк(?:а|и)\\s+\\d").containsMatchIn(norm)) return "НЮР"
         if ("дементьев" in norm) return "БОГДАНКА"
         if ("токарев" in norm) return "НОВЫЙ"
         if ("рождественск" in norm) return "ЦЕНТР"
@@ -394,8 +393,15 @@ object ListProcessor {
             addrStart != null && addrStart > 0 -> {
                 var name = words.take(addrStart).joinToString(" ")
                 var addr = words.drop(addrStart).joinToString(" ")
-                if (normalize(addr).startsWith("кома") && normalize(name).endsWith(" лен")) name = name.dropLast(4).trim()
-                if (normalize(addr).startsWith("зел") && normalize(name).endsWith(" б")) name = name.dropLast(2).trim()
+                if (normalize(addr).startsWith("кома") && normalize(name).endsWith(" лен")) {
+                    name = name.dropLast(4).trim()
+                    addr = "Ленинского комсомола " + addr.replace(Regex("(?i)^кома\\s*"), "")
+                }
+                if (normalize(addr).startsWith("зел") && normalize(name).endsWith(" б")) {
+                    name = name.dropLast(2).trim()
+                    val greenTail = addr.replaceFirst(Regex("(?iu)^зел[её]ный\\s*"), "")
+                    addr = "Бульвар зеленый $greenTail"
+                }
                 addr = addr.replace(Regex("\\s*\\(до\\s*\\d+\\)\\s*$", RegexOption.IGNORE_CASE), "").trim()
                 name.trim() to addr.trim()
             }
@@ -510,6 +516,16 @@ object ListProcessor {
 
             val normLine = normalize(line)
 
+            if (line.matches(Regex("^\\d+\\s*(?:т|эт|этаж)\\s*:?\\s*$", RegexOption.IGNORE_CASE))) {
+                pendingPersonName = null
+                currentSenderPersonIds.clear()
+                continue
+            }
+            if (normalize(line).trim(':', '.', '!', ' ') in setOf("иглу", "iglu")) {
+                pendingPersonName = null
+                continue
+            }
+
             if (normLine.matches(Regex("^(до\\s*)?\\d{1,2}(:\\d{2})?\\s*:?\\s*$"))) {
                 for ((pat, tval) in timePatterns) {
                     if (pat.containsMatchIn(normLine)) {
@@ -520,11 +536,16 @@ object ListProcessor {
                 continue
             }
 
+            val roleHeadingLine = normLine.replace(
+                Regex("^(добрый день|доброго дня|доброе утро|добрый вечер|здравствуйте|здравствуй|привет)[\\s.,!?:;-]*"),
+                ""
+            ).trim()
             var roleFound: String? = null
             for ((key, role) in sectionKeywords) {
-                val keyPos = normLine.indexOf(key)
-                val isHeading = keyPos in 0..8 && (normLine.length < 45 || normLine.substring(0, keyPos).trim().isEmpty())
-                if (keyPos >= 0 && isHeading) {
+                val keyPos = roleHeadingLine.indexOf(key)
+                val isHeading = keyPos in 0..8 &&
+                    (roleHeadingLine.length < 45 || roleHeadingLine.substring(0, keyPos).trim().isEmpty())
+                if (isHeading) {
                     roleFound = role
                     break
                 }
@@ -538,6 +559,10 @@ object ListProcessor {
                     " "
                 )
                 line2 = line2.replace(Regex("\\s+"), " ").trim()
+                line2 = line2.replace(
+                    Regex("(?i)^(?:добрый день|доброго дня|доброе утро|добрый вечер|здравствуйте|здравствуй|привет)[\\s.,!?:;-]*"),
+                    ""
+                ).trim()
                 line2 = line2.replace(Regex("^[А-Яа-яA-Za-zЁё][А-Яа-яA-Za-zЁё0-9_.]*\\s*:\\s*"), "").trim()
                 val looksLikePeople = line2.any { it.isDigit() } ||
                     AddressData.STREET_HINTS.any { it.length > 3 && it in normalize(line2) }
@@ -559,7 +584,7 @@ object ListProcessor {
                 AddressData.STREET_HINTS.none { it in normalize(line) } &&
                 standaloneName.matches(Regex("^[А-Яа-яЁёA-Za-z]{2,18}$")) &&
                 normalize(standaloneName) !in sectionKeywords.keys &&
-                normalize(standaloneName) !in setOf("своим", "своими", "свои", "свой", "своя", "свое", "своё", "сам", "сама")
+                normalize(standaloneName) !in setOf("своим", "своими", "свои", "свой", "своя", "свое", "своё", "сам", "сама", "иглу", "iglu")
             ) {
                 pendingPersonName = standaloneName
                 continue
@@ -755,24 +780,43 @@ object ListProcessor {
 
                 var addressClean = addressForParse.ifBlank { address }
                 addressClean = addressClean.replace("мир всем", "проспект мира", ignoreCase = true)
-                addressClean = addressClean.replace(Regex("(?i)\\b(324)\\s*стр\\s*(\\d+)"), "$1 стрелковая дивизия $2")
+                addressClean = addressClean.replace(Regex("(?iu)\\b324\\s*стр(?:ел(?:ков(?:ая|ой)?|к)?|)\\s*дивизи(?:и|я)\\s*(\\d+[а-яa-z]?)\\b"), "324 стрелковая дивизия $1")
+                addressClean = addressClean.replace(Regex("(?iu)\\b(324)\\s*стр\\s*(\\d+)"), "$1 стрелковая дивизия $2")
                 addressClean = addressClean.replace(Regex("(?i)\\b(9)\\s*пят\\.?\\s*(\\d+)"), "$1 пятилетки $2")
                 addressClean = addressClean.replace(Regex("\\d+\\s*чел\\.?\\s*", RegexOption.IGNORE_CASE), "")
-                addressClean = addressClean.replace(Regex("\\bгражд\\.?\\b", RegexOption.IGNORE_CASE), "гражданская")
+                addressClean = addressClean.replace(Regex("(?iu)(?<!\\p{L})гражд(?:ан)?\\.?(?=\\s|\\d|$)"), "гражданская")
                 addressClean = addressClean.replace(Regex("\\bлубумб[аыу]?\\b", RegexOption.IGNORE_CASE), "лумумбы")
                 addressClean = addressClean.replace(Regex("\\b50-лет\\b", RegexOption.IGNORE_CASE), "50 лет октября")
+                addressClean = addressClean.replace(Regex("(?i)\\b50\\s*лет\\s+(\\d+[а-яa-z]?)\\b"), "50 лет октября $1")
+                addressClean = addressClean.replace(Regex("(?iu)\\b500\\s*-?\\s*лет(?:ия|ит|и)?\\s+чебоксар\\s*(\\d+[а-яa-z]?)\\b"), "500-летия Чебоксар $1")
                 addressClean = addressClean.replace(Regex("\\bстрелковач\\b", RegexOption.IGNORE_CASE), "стрелковая")
                 addressClean = addressClean.replace(Regex("\\bгостело\\b", RegexOption.IGNORE_CASE), "гастелло")
-                addressClean = addressClean.replace(Regex("(?i)лен\\s*кома"), "ленинского комсомола")
-                addressClean = addressClean.replace(Regex("(?i)\\bкома\\s*(\\d+)"), "ленинского комсомола $1")
-                addressClean = addressClean.replace(Regex("(?i)\\bкома(\\d+)"), "ленинского комсомола $1")
-                addressClean = addressClean.replace(Regex("(?i)\\bтрктор\\b"), "тракторостроителей")
+                addressClean = addressClean.replace(Regex("(?iu)лен\\s*кома"), "ленинского комсомола")
+                addressClean = addressClean.replace(Regex("(?iu)\\bкома\\s*(\\d+)"), "ленинского комсомола $1")
+                addressClean = addressClean.replace(Regex("(?iu)\\bкома(\\d+)"), "ленинского комсомола $1")
+                addressClean = addressClean.replace(
+                    Regex("(?iu)^\\s*(?:трктор|трактор|тракт|прт)\\.?\\s+(\\d.*)$"),
+                    "тракторостроителей $1"
+                )
+                addressClean = addressClean.replace(Regex("(?iu)\\bтрктор\\b"), "тракторостроителей")
                 addressClean = addressClean.replace(Regex("(?i)\\bтракт\\.?\\b"), "тракторостроителей")
-                addressClean = addressClean.replace(Regex("(?i)\\bтрактор\\b"), "тракторостроителей")
-                addressClean = addressClean.replace(Regex("(?i)\\bпрт\\.?\\b"), "тракторостроителей")
+                addressClean = addressClean.replace(Regex("(?iu)\\bтрактор\\b"), "тракторостроителей")
+                addressClean = addressClean.replace(Regex("(?iu)\\bпрт\\.?\\b"), "тракторостроителей")
                 addressClean = addressClean.replace(Regex("(?i)\\bунивер\\b"), "университетская")
-                addressClean = addressClean.replace(Regex("(?i)\\bмосковкий\\b"), "московский проспект")
-                addressClean = addressClean.replace(Regex("(?i)\\bмосковский\\b(?!\\s*проспект)"), "московский проспект")
+                addressClean = addressClean.replace(Regex("(?iu)^\\s*университет\\s+(\\d.*)$"), "университетская $1")
+                addressClean = addressClean.replace(Regex("(?iu)\\bмосковкий\\b"), "московский проспект")
+                addressClean = addressClean.replace(Regex("(?iu)\\bмосковский\\b(?!\\s*проспект)"), "московский проспект")
+                addressClean = addressClean.replace(Regex("(?iu)^\\s*московкий\\s+(\\d.*)$"), "московский проспект $1")
+                addressClean = addressClean.replace(Regex("(?iu)^\\s*московский\\s+(?!проспект\\s)(\\d.*)$"), "московский проспект $1")
+                addressClean = addressClean.replace(Regex("(?iu)^\\s*горького\\s+(\\d.*)$"), "максима горького $1")
+                addressClean = addressClean.replace(Regex("(?iu)^\\s*м\\.?\\s*горького\\s+(\\d.*)$"), "максима горького $1")
+                addressClean = addressClean.replace(Regex("(?iu)^\\s*эгерский\\s+(\\d.*)$"), "эгерский бульвар $1")
+                addressClean = addressClean.replace(Regex("(?iu)^\\s*сапожник\\s+(\\d.*)$"), "сапожникова $1")
+                addressClean = addressClean.replace(Regex("(?iu)^\\s*(?:проспект\\s+)?(?:геннадия\\s+)?айги\\s+(\\d.*)$"), "проспект геннадия айги $1")
+                addressClean = addressClean.replace("обиковмкая", "обиковская", ignoreCase = true)
+                addressClean = addressClean.replace(Regex("(?iu)^\\s*обиково\\s*40\\s*б?\\s*$"), "обиковская 40")
+                addressClean = addressClean.replace(Regex("(?iu)^нат\\.?\\s*(обиковская\\s+\\d.*)$"), "$1")
+                addressClean = addressClean.replace(Regex("(?iu)^\\s*9\\s*й\\s*пятилетки\\s+(\\d.*)$"), "9 пятилетки $1")
                 addressClean = addressClean.replace(Regex("(?i)\\bмишаня\\b"), "михайлова")
                 addressClean = addressClean.replace(Regex("(?i)спиридон\\s+мишаня"), "спиридона михайлова")
                 addressClean = addressClean.replace(Regex("(?i)\\bтукташ[аыу]?\\b"), "тукташа")
@@ -786,7 +830,7 @@ object ListProcessor {
                 addressClean = addressClean.replace(Regex("(?i)\\bб\\s*зел[её]ный\\s*1\\s*а\\b"), "бульвар зеленый 1а")
                 addressClean = addressClean.replace(Regex("(?i)\\bлен\\s*кома\\s*44\\b|\\bкома\\s*44\\b"), "ленинского комсомола 44")
                 addressClean = addressClean.replace(Regex("(?i)\\b9\\s*пят\\.?\\s*15\\b"), "9 пятилетки 15")
-                addressClean = addressClean.replace(Regex("(?i)\\bобиковская\\s*40\\s*б\\b"), "обиковская 40б")
+                addressClean = addressClean.replace(Regex("(?iu)обиковская\\s*40\\s*б(?=\\s|$|[,;])"), "обиковская 40б")
                 addressClean = addressClean.replace(Regex("(?i)\\bасламаса\\s*11\\b"), "асламаса 11")
                 addressClean = addressClean.replace(Regex("(?i)\\bсолнечный\\s*бульвар?\\s*18\\b"), "солнечный 18")
                 addressClean = addressClean.replace(Regex("(?i)\\bбажова\\s*5\\s*а\\b"), "бажова 5а")
@@ -795,7 +839,10 @@ object ListProcessor {
                 addressClean = addressClean.replace(Regex("(?i)\\bкупца\\s*ефремова\\s*3\\b"), "бульвар купца ефремова 3")
                 addressClean = addressClean.replace(Regex("(?i)\\bбульвар\\s*юности\\b"), "бульвар юности")
                 addressClean = addressClean.replace(Regex("(?i)\\bмаксима\\s+горького\\s*31\\b"), "максима горького 31")
-                addressClean = addressClean.replace(Regex("(?i)\\bб\\s*х\\s*111\\b"), "богдана хмельницкого 111")
+                addressClean = Regex("(?iu)(?<!\\p{L})б\\.?\\s*х\\.?\\s*(\\d+)(?:\\s*к\\s*(\\d+))?\\b").replace(addressClean) { match ->
+                    "богдана хмельницкого ${match.groupValues[1]}" +
+                        match.groupValues[2].takeIf { it.isNotBlank() }?.let { "к$it" }.orEmpty()
+                }
                 addressClean = addressClean.replace(Regex("(?i)\\bволжский\\b"), "волжский")
                 addressClean = addressClean.replace(Regex("(?i)\\bтаможня\\b"), "таможня")
                 addressClean = addressClean.replace(Regex("(?i)\\bколян\\s*16\\b"), "николаева 16")
@@ -812,8 +859,8 @@ object ListProcessor {
                 addressClean = addressClean.replace(Regex("(?i)\\bкрутова\\b"), "жени крутовой")
                 addressClean = addressClean.replace(Regex("(?i)\\bкрутовой\\b"), "жени крутовой")
                 addressClean = addressClean.replace(Regex("(?i)\\bмитова\\b"), "миттова")
-                addressClean = addressClean.replace(Regex("(?i)ост\\.?\\s*митова"), "остановка миттова")
-                addressClean = addressClean.replace(Regex("(?i)ост\\.?\\s*миттова"), "остановка миттова")
+                addressClean = addressClean.replace(Regex("(?iu)^\\s*ост\\.?\\s*миттова\\s*$"), "остановка миттова")
+                addressClean = addressClean.replace(Regex("(?iu)^\\s*ост\\.?\\s*деловой\\s*центр\\s*республики\\s*$"), "остановка деловой центр республики")
                 addressClean = addressClean.replace(Regex("(?i)9\\s*пят\\.?\\s*15"), "9 пятилетки 15")
                 addressClean = addressClean.replace(Regex("(?i)9й?\\s*пятилетки\\s*15"), "9 пятилетки 15")
                 addressClean = addressClean.replace(Regex("(?i)проспект\\s*9[-й]*\\s*пятилетки\\s*15"), "9 пятилетки 15")
@@ -823,7 +870,8 @@ object ListProcessor {
                 addressClean = addressClean.replace(Regex("(?i)рождественнского"), "рождественского")
                 addressClean = addressClean.replace(Regex("(?i)\\bб\\.?\\s*зелён?ый\\b"), "бульвар зеленый")
                 addressClean = addressClean.replace(Regex("(?i)бульвар\\s+зелён?ый"), "бульвар зеленый")
-                addressClean = addressClean.replace(Regex("(?i)(\\d+)\\s*а\\b"), "$1а")
+                addressClean = addressClean.replace(Regex("(?iu)(\\d+)\\s+а(?=\\s|$|[,;])"), "$1а")
+                addressClean = addressClean.replace(Regex("(?iu)(\\d+)\\s+б(?=\\s|$|[,;])"), "$1б")
                 addressClean = addressClean.replace(Regex("(?i)\\b(\\d+)\\s*/\\s*(\\d+)\\b"), "$1к$2")
                 addressClean = addressClean.replace(Regex("([А-Яа-яЁёA-Za-z])(\\d)"), "$1 $2")
                 addressClean = addressClean.replace(Regex("(?i)(\\d+)\\s*к\\s*(\\d+)"), "$1к$2")
@@ -841,7 +889,7 @@ object ListProcessor {
                 }
                 addressClean = addressClean.replace(Regex("(?i)^кугеси\\s+"), "").trim()
                 addressClean = addressClean.replace(Regex("\\s*\\([^)]*(?:чел|своим|факт|скорее)[^)]*\\)?\\s*", RegexOption.IGNORE_CASE), " ").trim()
-                addressClean = addressClean.replace(Regex("(?i)\\s*[xх]\\s*\\d+\\b"), " ").trim()
+                addressClean = addressClean.replace(Regex("(?i)(?<![\\p{L}\\p{N}])[xх]\\s*\\d+\\b"), " ").trim()
                 val pureDistrict = when (normalize(addressClean)) {
                     "нчк", "новичк", "нович" -> "НЧК"
                     "богданка" -> "БОГДАНКА"
@@ -897,11 +945,11 @@ object ListProcessor {
                         "граждан" in rawNorm || "гражд" in rawNorm -> "ЮЗР"
                         "коллективн" in rawNorm -> "ЮЗР"
                         "грасис" in rawNorm -> "ЮЗР"
-                        (("9" in rawNorm || "девятой" in rawNorm) && ("пят" in rawNorm || "пятилет" in rawNorm)) -> "НЮР"
+                        Regex("(?iu)9\\s*пятилетк(?:а|и)\\s+\\d").containsMatchIn(addressClean) -> "НЮР"
                         else -> null
                     }
                 }
-                if (district == null) {
+                if (district == null && addressClean.any { it.isDigit() }) {
                     district = employeeStore?.findDistrictByKnown(name, addressClean)
                         ?: employeeStore?.findDistrictByKnown(name, address)
                 }
@@ -964,7 +1012,7 @@ object ListProcessor {
                             name = nm?.let(::capitalizeFirstLetter),
                             address = capitalizeFirstLetter(addressClean.ifBlank { address }),
                             district = district,
-                            role = managerRoleForName(nm) ?: currentRole ?: employeeStore?.findRoleByKnown(nm, addressClean),
+                            role = currentRole ?: employeeStore?.findRoleByKnown(nm, addressClean) ?: managerRoleForName(nm),
                             timeGroup = timeGroup,
                             raw = if (i == 0) rawP else "$rawP #${i + 1}",
                             isDelivered = isOwnRide,
@@ -1031,7 +1079,6 @@ object ListProcessor {
     private fun isReadyForRouting(person: Person): Boolean =
         person.address.isNotBlank() &&
             !person.district.isNullOrBlank() &&
-            !person.role.isNullOrBlank() &&
             person.timeGroup in SLOT_ORDER &&
             (person.assignedDriver == null || Driver.entries.any { it.number == person.assignedDriver })
 
