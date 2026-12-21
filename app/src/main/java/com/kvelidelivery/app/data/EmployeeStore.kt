@@ -164,44 +164,64 @@ class EmployeeStore(context: Context, preferencesName: String = PREFS_NAME) {
 
     fun findDistrictByKnown(name: String?, address: String?): String? {
         if (address.isNullOrBlank() && name.isNullOrBlank()) return null
-        val records = loadAll()
+        val records = loadAll().filter { !it.district.isNullOrBlank() }
         if (records.isEmpty()) return null
 
-        val addrNorm = address?.lowercase()?.trim()?.replace('ё', 'е')
-            ?.replace(Regex("\\s+"), " ") ?: ""
-        val nameNorm = name?.lowercase()?.trim()?.replace('ё', 'е') ?: ""
+        fun normalizeLookup(value: String?): String =
+            value?.lowercase()?.trim()?.replace('ё', 'е')
+                ?.replace(Regex("\\s+"), " ") ?: ""
 
-        if (addrNorm.isNotEmpty()) {
-            for (r in records) {
-                val rAddr = r.address.lowercase().trim().replace('ё', 'е').replace(Regex("\\s+"), " ")
-                if (rAddr == addrNorm && !r.district.isNullOrBlank()) return r.district
+        fun matchesAddressRecord(record: EmployeeRecord, query: String): Boolean {
+            val known = normalizeLookup(record.address)
+            if (known.isBlank() || query.isBlank()) return false
+            if (known == query) return true
+            return query.length >= 5 && known.length >= 5 &&
+                (query.contains(known) || known.contains(query))
+        }
+
+        fun uniqueDistrict(matches: List<EmployeeRecord>): String? =
+            matches.mapNotNull { it.district?.takeIf(String::isNotBlank) }
+                .distinct()
+                .singleOrNull()
+
+        val addrNorm = normalizeLookup(address)
+        val nameNorm = normalizeLookup(name)
+
+        val addressRecords = if (addrNorm.isNotEmpty()) {
+            records.filter { matchesAddressRecord(it, addrNorm) }
+        } else {
+            emptyList()
+        }
+
+        if (addressRecords.isNotEmpty()) {
+            uniqueDistrict(addressRecords)?.let { return it }
+        }
+
+        val nameMatches = if (nameNorm.length >= 2) {
+            records.filter {
+                val knownName = normalizeLookup(it.name)
+                knownName == nameNorm ||
+                    (knownName.isNotEmpty() &&
+                        (nameNorm.contains(knownName) || knownName.contains(nameNorm)))
             }
-            for (r in records) {
-                val rAddr = r.address.lowercase().trim().replace('ё', 'е').replace(Regex("\\s+"), " ")
-                if ((addrNorm.contains(rAddr) || rAddr.contains(addrNorm)) &&
-                    rAddr.length >= 5 && !r.district.isNullOrBlank()
-                ) {
-                    return r.district
-                }
+        } else {
+            emptyList()
+        }
+
+        if (nameMatches.isNotEmpty()) {
+            val matchesByNameAndAddress = if (addrNorm.isNotEmpty()) {
+                nameMatches.filter { matchesAddressRecord(it, addrNorm) }
+            } else {
+                emptyList()
+            }
+
+            uniqueDistrict(matchesByNameAndAddress)?.let { return it }
+
+            if (addressRecords.isEmpty()) {
+                uniqueDistrict(nameMatches)?.let { return it }
             }
         }
 
-        if (nameNorm.isNotEmpty() && nameNorm.length >= 2) {
-            val byName = records.filter {
-                val rn = it.name?.lowercase()?.trim()?.replace('ё', 'е') ?: ""
-                rn == nameNorm || (rn.isNotEmpty() && (nameNorm.contains(rn) || rn.contains(nameNorm)))
-            }
-            val districts = byName.mapNotNull { it.district }.distinct()
-            if (districts.size == 1) return districts.first()
-            if (addrNorm.isNotEmpty()) {
-                for (r in byName) {
-                    val rAddr = r.address.lowercase().trim().replace('ё', 'е')
-                    if (addrNorm.contains(rAddr) || rAddr.contains(addrNorm)) {
-                        if (!r.district.isNullOrBlank()) return r.district
-                    }
-                }
-            }
-        }
         return null
     }
 

@@ -949,7 +949,7 @@ object ListProcessor {
                         else -> null
                     }
                 }
-                if (district == null && addressClean.any { it.isDigit() }) {
+                if (district == null) {
                     district = employeeStore?.findDistrictByKnown(name, addressClean)
                         ?: employeeStore?.findDistrictByKnown(name, address)
                 }
